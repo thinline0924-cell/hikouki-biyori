@@ -1,61 +1,9 @@
-// 記録の保存(ブラウザの localStorage だけ。外へは送らない)
-const KEY = 'hikouki-biyori-v1';
-
-const blank = () => ({
-  stamps: {}, // コースID → 見つけた見どころIDの配列
-  motes: 0, // 集めたひかりの粒(通算)
-  bestChain: 0,
-  flown: [], // 飛んだことのある機体
-  ach: [], // ちいさな発見
-  photos: [], // { img, course, craft, date }
-  settings: { music: true, sfx: true, invert: false, quality: -1, start: 'runway' },
-  last: { craft: 'plane', course: 'islands' },
-});
-
-let data = blank();
-export function load() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const d = JSON.parse(raw);
-      data = { ...blank(), ...d, settings: { ...blank().settings, ...(d.settings || {}) }, last: { ...blank().last, ...(d.last || {}) } };
-    }
-  } catch (e) {
-    data = blank();
-  }
-  return data;
-}
-
-export function save() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(data));
-    return true;
-  } catch (e) {
-    // 容量がいっぱいなら、古い写真から消してもう一度
-    if (data.photos.length > 4) {
-      data.photos.splice(0, 3);
-      try { localStorage.setItem(KEY, JSON.stringify(data)); return true; } catch (e2) { /* あきらめる */ }
-    }
-    return false;
-  }
-}
-
-export const S = () => data;
-
-export function addStamp(course, spot) {
-  const list = data.stamps[course] || (data.stamps[course] = []);
-  if (list.includes(spot)) return false;
-  list.push(spot);
-  save();
-  return true;
-}
-
-export function hasAch(id) {
-  return data.ach.includes(id);
-}
-export function addAch(id) {
-  if (data.ach.includes(id)) return false;
-  data.ach.push(id);
-  save();
-  return true;
-}
+// 記録:このブラウザの中だけに保存する(外へは送らない)
+const KEY = 'hikouki-biyori-2';
+const init = { spots: {}, photos: [], letters: {}, laps: {}, bells: 0, bestChain: 0, hours: 0, dist: 0, landings: 0, softest: null, feather: 0, crafts: {}, paint: {}, last: { craft: 'hibari', course: 'satoyama', time: 'yuu', mode: 0 }, set: { easy: 0, realPitch: 1, quality: 1, sound: 1, sens: 1 }, seen: {} };
+let d; try { d = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { d = {}; }
+export const save = { ...structuredClone(init), ...d, last: { ...init.last, ...d.last }, set: { ...init.set, ...d.set } };
+export function persist() { for (;;) { try { localStorage.setItem(KEY, JSON.stringify(save)); return true; } catch { if (!save.photos.length) return false; save.photos.shift(); } } } // いっぱいになったら古い写真から消す
+export function points() { return Object.keys(save.spots).length * 2 + Object.values(save.spots).filter((s) => s.p).length + Object.values(save.letters).reduce((a, b) => a + b, 0) * 3 + Object.keys(save.laps).length * 3 + Math.min(10, save.feather) + Object.keys(save.crafts).length + Math.min(10, Math.floor(save.hours / 600)); }
+export const RANKS = [[0, '見習い'], [6, '操縦士補'], [14, '遊覧操縦士'], [28, '郵便飛行士'], [46, '空の機関手'], [70, '風の名人']];
+export const rank = () => RANKS.filter((r) => points() >= r[0]).pop();
