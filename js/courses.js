@@ -1,523 +1,224 @@
-// コース(遊覧の舞台)の設定:地形の形、色、空、見どころ、ひかりの道
-import * as M from './models.js';
-import { lerp, smooth } from './util.js';
-import { buildTown, inTown, TOWN, coastZ, CHURCH } from './town.js';
-import { buildVillage, buildCabins } from './village.js';
-import { buildRailway } from './rail.js';
+// コースの設計図:地形の形・色・空気・見どころ・手紙
+// 座標は x=東(+)/西(-)、z=南(+)/北(-)。海や湖の水面は高さ 0。
+import { clamp, smooth, lerp, hex, mixc } from './util.js';
 
-const bump = (x, z, cx, cz, r) => Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (r * r));
-const ring = (x, z, a = 1900, b = 2400) => smooth(a, b, Math.hypot(x, z));
-const jit = (N, x, z, k = 0.05) => N.n2(x * 0.05, z * 0.05) * k;
+const H = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, hex(v)]));
+const hyp = Math.hypot;
 
-// 色の小さな道具:hex を少し明るく/暗く
-function shade(hex, f) {
-  const r = Math.min(255, Math.max(0, ((hex >> 16) & 255) * (1 + f)));
-  const g = Math.min(255, Math.max(0, ((hex >> 8) & 255) * (1 + f)));
-  const b = Math.min(255, Math.max(0, (hex & 255) * (1 + f)));
-  return (r << 16) | (g << 8) | b;
-}
-function mix(a, b, t) {
-  const ch = (s) => Math.round(lerp((a >> s) & 255, (b >> s) & 255, t));
-  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
-}
-
-// 水の下の地面は、深いほど水の色に近づける
-function underwater(h, sand, deep) {
-  return mix(sand, deep, smooth(0, 40, -h));
-}
-
-// ---------------------------------------------------------------------------
-// 1. 夕凪の群島
-// ---------------------------------------------------------------------------
-const ISLANDS = [
-  [-620, -260, 300, 130], [520, -760, 230, 95], [880, 420, 320, 170], [-260, 860, 250, 95],
-  [-1150, 520, 200, 75], [1350, -200, 180, 60], [-1300, -900, 230, 120], [200, 1450, 260, 120], [1500, 1100, 200, 80],
-];
-const islands = {
-  id: 'islands',
-  horizon: { min: 0, max: 260, gaps: 110, color: 0x6f8f5a },
-  strip: { x: -620, z: -260, ang: 0, len: 520 }, // 滑走路(x, z は真ん中、ang は向き)
-  name: '夕凪の群島',
-  en: 'Sunset Archipelago',
-  sub: '夕日にそまる海と、ちいさな島めぐり',
-  intro: '風がやんで、海が金色にひかる時間。\n島から島へ、ゆっくり渡っていこう。',
-  seed: 11,
-  sky: {
-    top: 0x7d88bd, horizon: 0xf6c08c, bottom: 0xe79a76, sun: 0xffc98f, sunDir: [-0.75, 0.13, -0.64], sunI: 2.0, sunSize: 1.4,
-    hemiSky: 0xffd9c2, hemiGround: 0x6d5878, hemiI: 1.25, fog: 0xf0bd95, fogNear: 350, fogFar: 2700,
-    water: 0x5b8ea6, waterSpec: 0xffc890, cloud: 0xffe6d6, cloudTint: 0xe8a080, clouds: 34, cloudY: [280, 560],
-  },
-  particles: null,
-  windBase: 0.6,
-  spawn: { x: 60, z: -120, dir: [-0.6, -0.8] },
-  height(N) {
-    return (x, z) => {
-      let h = (N.fbm(x * 0.0008 + 3, z * 0.0008 - 7, 5) - 0.2) * 380;
-      for (const [cx, cz, r, hh] of ISLANDS) {
-        h = Math.max(h, hh * bump(x, z, cx, cz, r / 1.25) * (1 + 0.3 * N.fbm(x * 0.004, z * 0.004, 3)) - 22);
+// ===== 1. 火の島々 =====
+const K1 = H({ sand: '#e2cf9e', wet: '#b39c70', grass: '#6f9a45', grass2: '#94ad50', dry: '#b5a45c', forest: '#3f6b3a', rock: '#6d5a50', dark: '#3a3133', red: '#8d4636', bed: '#7fae9a', deep: '#1d4a58', ash: '#4b4446' });
+const kazan = {
+  id: 'kazan', seed: 11, name: '火の島々', kana: 'ひのしまじま', time: 'yuu', sunAz: 262, wind: [5, 1.2],
+  desc: '煙をはく大きな火山と、サンゴの海にうかぶ島々。夕なぎの時間がいちばんきれい。',
+  fog: [0.000055, 0.0026, 0.000012], clouds: [900, 1900, 74, 1], water: { shallow: '#58c9b8', deep: '#0a4560', clear: 11, wave: 1 }, erode: { drops: 95000, power: 0.8 },
+  height(x, z, n) {
+    let h = -46 + n.fbm(x / 2600, z / 2600, 3) * 26;
+    const w = n.fbm(x / 1900 + 4, z / 1900, 4) * 0.42;
+    { // 火山
+      const d = hyp(x - 1900, z + 2500) / 4200 + w * 0.55, t = clamp(1 - d);
+      if (t > 0) {
+        let v = 1720 * Math.pow(t, 2.15) + 130 * smooth(0, 0.35, t);
+        v += (n.ridge(x / 1100, z / 1100, 4) - 0.4) * 330 * smooth(0.02, 0.4, t) * smooth(1, 0.72, t);
+        const r = hyp(x - 1900, z + 2500); if (r < 640) v = Math.min(v, 1130 + n.n(x / 160, z / 160) * 70) - Math.max(0, 470 - r) * 0.85;
+        h = Math.max(h, h + 50 + v * 1 - 20 * (1 - smooth(0, 0.1, t)));
       }
-      h += N.fbm(x * 0.01, z * 0.01, 2) * 6;
-      h = lerp(h, Math.min(h, -18), 1 - smooth(260, 420, Math.hypot(x - 60, z + 120)));
-      h = lerp(h, Math.min(h, -30), 1 - smooth(90, 170, Math.hypot(x + 150, z + 700)));
-      h = lerp(h, Math.min(h, -26), 1 - smooth(200, 320, Math.hypot(x + 950, z + 350)));
-      // 浜辺はゆるやかに
-      if (h > 0 && h < 8) h *= 0.6;
-      return lerp(h, -70, ring(x, z));
-    };
-  },
-  color(h, ny, x, z, N) {
-    if (h < 0) return underwater(h, 0xe8d3a2, 0x2f6b80);
-    if (h < 5) return 0xead7a6;
-    if (ny < 0.72) return mix(0xa7826b, 0x8f6f5e, N.n2(x * 0.02, z * 0.02) * 0.5 + 0.5);
-    if (h > 120) return 0x8fa36a;
-    return mix(0x8eaa5c, 0x6f9650, N.n2(x * 0.01, z * 0.01) * 0.5 + 0.5);
-  },
-  trees: [
-    { kind: 'palm', count: 900, ok: (h, ny) => h > 3 && h < 45 && ny > 0.85 },
-    { kind: 'round', count: 1200, ok: (h, ny) => h > 30 && h < 160 && ny > 0.8 },
-  ],
-  path: [
-    [60, -120, 40], [-150, -700, 15], [-950, -350, 45], [-1300, -900, 150], [-1150, 520, 80], [-260, 860, 100],
-    [200, 1450, 160], [1500, 1100, 110], [1080, 330, 70], [1350, -200, 70], [520, -760, 120],
-  ],
-  thermals: [[880, 420], [-620, -260], [-1300, -900], [200, 1450], [-260, 860]],
-  build(ctx) {
-    ctx.add(M.lighthouse(), 1090, 330, { exclude: 50, solid: 5, top: 25 });
-    const arch = ctx.add(M.rockArch(32, 3), -150, -700, { y: 0, alignPath: true, exclude: 60 });
-    ctx.add(M.whale(), -950, -350, { y: 0 });
-    ctx.add(M.bench(), -260, 860, { exclude: 30, rot: 2.4 });
-    ctx.boats([[300, -300], [-700, 200], [1200, 800], [-400, -1300]], [M.COL.red, M.COL.navy, M.COL.teal, M.COL.yellow]);
-    // 漁師町
-    buildVillage(ctx, { x: 200, z: 1430, r: 150, n: 16, style: 'fishing', water: 4, seed: 21 });
-    buildVillage(ctx, { x: -1300, z: -900, r: 130, n: 10, style: 'fishing', water: 3, seed: 22 });
-    buildVillage(ctx, { x: 880, z: 420, r: 160, n: 8, style: 'fishing', water: 2, seed: 23, avoid: (x, z) => Math.hypot(x - 1090, z - 330) < 60 });
-    ctx.gate(arch, 'くぐった!岩のアーチ', 18, 26);
-    return [
-      { id: 'lighthouse', name: '白い灯台', x: 1090, z: 330, r: 230,
-        desc: '夕日を背にたつ、古い灯台。\n夜になると、まわる光が船の帰り道をてらす。' },
-      { id: 'arch', name: '岩のアーチ', x: -150, z: -700, r: 200,
-        desc: '波がながい時間をかけて、けずりだした門。\nくぐりぬけると、いいことがあるらしい。' },
-      { id: 'whale', name: 'くじらの入江', x: -950, z: -350, r: 260,
-        desc: '夕方になると、くじらが息つぎにやってくる。\nしばらく待っていると、しおをふくかも。' },
-      { id: 'cape', name: '夕日の岬', x: -260, z: 860, r: 220,
-        desc: '岬のてっぺんに、ベンチがひとつ。\nだれかが毎日、ここで夕日を見ているみたい。' },
-    ];
-  },
-};
-
-// ---------------------------------------------------------------------------
-// 2. 大瀑布の渓谷
-// ---------------------------------------------------------------------------
-const XF = -350;
-const rc = (x) => 260 * Math.sin(x * 0.0011 + 0.4) + 110 * Math.sin(x * 0.0029 + 1.3);
-const canyon = {
-  id: 'canyon',
-  horizon: { min: 120, max: 520, mesa: true, color: 0xb57852 },
-  strip: { x: 200, z: -700, ang: Math.PI / 2, len: 600 }, // 滑走路(x, z は真ん中、ang は向き)
-  name: '大瀑布の渓谷',
-  en: 'Great Falls Canyon',
-  sub: '朝もやの大きな滝と、赤い岩の谷',
-  intro: '台地から、川がまっさかさまに落ちていく。\n朝の光と水しぶきが、虹をかけている。',
-  seed: 23,
-  sky: {
-    top: 0x79acd6, horizon: 0xf3e2c4, bottom: 0xe2cfae, sun: 0xfff0cf, sunDir: [0.55, 0.42, -0.72], sunI: 2.1, sunSize: 1,
-    hemiSky: 0xdbeaf2, hemiGround: 0x8a6a52, hemiI: 1.2, fog: 0xe8dcc4, fogNear: 400, fogFar: 2800,
-    water: 0x3f8a8a, waterSpec: 0xffffff, cloud: 0xffffff, cloudTint: 0xf0e0d0, clouds: 26, cloudY: [480, 760],
-  },
-  particles: null,
-  windBase: -0.4,
-  spawn: { x: XF + 760, z: rc(XF + 760), dir: [-1, 0.15] },
-  river: { y: 190, fromX: -2600, toX: XF + 6, width: 128, fn: rc },
-  height(N) {
-    return (x, z) => {
-      const plateau = 250 + N.fbm(x * 0.0012, z * 0.0012, 4) * 70 + N.ridged(x * 0.003, z * 0.003, 3) * 30;
-      const zr = rc(x), dz = Math.abs(z - zr);
-      const up = x < XF;
-      const w = up ? 58 : 150;
-      const floorH = up ? 186 : -22;
-      const t = smooth(w, w + (up ? 70 : 210), dz);
-      let h = lerp(floorH, plateau, t);
-      if (!up) {
-        const step = 36;
-        const q = Math.floor(h / step) * step;
-        const f = (h - q) / step;
-        const tq = q + smooth(0.55, 0.92, f) * step;
-        h = lerp(tq, h, smooth(0.85, 1, t));
-        // 滝つぼの湖
-        const lx = XF + 330, lz = rc(XF + 330);
-        const dl = Math.hypot(x - lx, z - lz);
-        h = lerp(h, Math.min(h, -22), (1 - smooth(260, 420, dl)) * smooth(XF - 5, XF + 30, x));
-      }
-      h += N.fbm(x * 0.012, z * 0.012, 2) * 5;
-      return h + ring(x, z) * 380;
-    };
-  },
-  color(h, ny, x, z, N) {
-    if (h < 0) return underwater(h, 0xc9b48c, 0x2d6d70);
-    if (h < 4) return 0xd6c49a;
-    if (ny < 0.6) {
-      const band = Math.floor((h + N.n2(x * 0.01, z * 0.01) * 6) / 12) % 4;
-      return [0xc98f63, 0xb57852, 0xd9a878, 0xa86a48][(band + 4) % 4];
     }
-    if (ny < 0.8) return 0xb79a72;
-    if (h > 400) return 0x9aa070;
-    return mix(0x9cad62, 0x83a056, N.n2(x * 0.008, z * 0.008) * 0.5 + 0.5);
+    const isle = (cx, cz, R, top, p, o) => { const d = hyp(x - cx, z - cz) / R + w * 1.15 + o * n.n(x / 700 + cx, z / 700) * 0.25, t = clamp(1 - d); if (t > 0) h = Math.max(h, h + 40 + top * Math.pow(t, p) * (0.75 + 0.6 * n.ridge(x / 900 + 3, z / 900, 4)) * smooth(0, 0.16, t)); };
+    isle(-2700, 2900, 2500, 330, 0.9, 1); isle(4600, 3900, 2100, 560, 1.15, 1); isle(-5600, -900, 1500, 420, 0.8, 1); isle(800, 5700, 1300, 260, 0.8, 1); isle(-1200, -6300, 1500, 480, 1, 1);
+    { // 環礁(わっかの島)
+      const dx = x + 3900, dz = z + 3300, d = hyp(dx, dz), a = Math.atan2(dz, dx), rr = 1050 + n.n(Math.cos(a) * 2, Math.sin(a) * 2) * 190, q = Math.abs(d - rr);
+      const ring = 19 * smooth(300, 40, q) * smooth(-0.35, 0.1, n.n(a * 1.3 + 5, 3) + 0.28); h = Math.max(h, -46 + smooth(620, 150, q) * 42 + ring); if (d < rr) h = Math.max(h, -13 + n.n(x / 300, z / 300) * 5);
+    }
+    const st = n.n(x / 330 + 40, z / 330); if (st > 0.5 && h < 0 && hyp(x + 800, z - 400) < 2600) h = lerp(h, 170, smooth(0.5, 0.72, st)); // 海からつき出た岩
+    return h;
   },
-  trees: [
-    { kind: 'pine', count: 1600, ok: (h, ny) => h > 200 && ny > 0.86 },
-    { kind: 'bush', count: 600, ok: (h, ny) => h > 3 && h < 200 && ny > 0.85 },
-    { kind: 'rock', count: 300, ok: (h, ny) => h > 3 && ny > 0.7 },
-  ],
-  path: [
-    [XF + 330, rc(XF + 330), 30], [XF + 70, rc(XF + 70), 70], [XF - 220, rc(XF - 220), 30], [XF - 650, rc(XF - 650), 22],
-    [XF - 1100, rc(XF - 1100), 30], [XF - 1500, rc(XF - 1500) + 200, 70], [XF - 1100, rc(XF) + 750, 90],
-    [XF - 100, rc(XF) + 820, 110], [XF + 900, rc(XF + 900) + 520, 90], [XF + 1300, rc(XF + 1300), 50],
-    [XF + 900, rc(XF + 900) - 60, 40], [XF + 600, rc(XF + 600) + 40, 40],
-  ],
-  thermals: [[XF - 900, rc(XF - 900) + 500], [XF + 500, rc(XF) - 700], [XF - 300, rc(XF) + 900], [XF + 1100, rc(XF) + 600], [-1500, -1100]],
-  build(ctx) {
-    ctx.add(M.waterfall(132, 192), XF + 12, rc(XF), { y: -2, rot: Math.PI / 2 - Math.atan(0.0011 * 260 * Math.cos(XF * 0.0011 + 0.4) + 0.0029 * 110 * Math.cos(XF * 0.0029 + 1.3)), exclude: 0 });
-    ctx.add(M.rainbow(150), XF + 140, rc(XF + 140), { y: -10, rot: Math.PI / 2 });
-    ctx.mist(XF + 40, rc(XF), 120);
-    const bx = XF - 650;
-    const slope = 0.0011 * 260 * Math.cos(bx * 0.0011 + 0.4) + 0.0029 * 110 * Math.cos(bx * 0.0029 + 1.3);
-    const ang = Math.atan(slope);
-    const L = 290;
-    const ex = -Math.sin(ang) * L / 2, ez = Math.cos(ang) * L / 2;
-    const yb = Math.min(ctx.heightAt(bx + ex, rc(bx) + ez), ctx.heightAt(bx - ex, rc(bx) - ez)) - 2;
-    ctx.add(M.ropeBridge(L, 14), bx, rc(bx), { y: yb, rot: Math.PI / 2 - ang, exclude: 0 });
-    ctx.deck(bx, rc(bx), Math.cos(Math.PI / 2 - ang), -Math.sin(Math.PI / 2 - ang), L / 2, 1.7,
-      (u) => yb - 14 * (1 - (u / (L / 2)) ** 2) + 0.1, 12);
-    const towers = [[XF + 620, 60, 170], [XF + 900, -90, 210], [XF + 1220, 50, 150], [XF + 1050, 140, 120]];
-    towers.forEach(([x, dz, h], i) => ctx.add(M.rockTower(h, 24, i + 1), x, rc(x) + dz, { y: -22, solid: 22, top: h }));
-    ctx.add(M.cabin({ wall: 0x9a6a46, roof: M.COL.navy }), XF - 1400, rc(XF - 1400) + 230, { exclude: 40, rot: 0.6, solid: 6, top: 10 });
-    ctx.boats([[XF + 330, rc(XF + 330) + 120]], [M.COL.red], 40);
-    // 台地の上の牧場の村
-    buildVillage(ctx, { x: -650, z: -950, r: 140, n: 12, style: 'adobe', seed: 31 });
-    buildVillage(ctx, { x: -1500, z: 800, r: 120, n: 8, style: 'adobe', seed: 32, farm: true });
-    return [
-      { id: 'falls', name: '大瀑布', x: XF + 60, z: rc(XF), r: 280,
-        desc: '台地のはしから、川がいっきに落ちていく。\nごうごうという音が、胸にひびく。' },
-      { id: 'rainbow', name: '朝の虹', x: XF + 140, z: rc(XF + 140), r: 170, maxY: 220,
-        desc: '水しぶきに朝日がさすと、虹があらわれる。\nその下をくぐれるのは、空をとぶ者だけ。' },
-      { id: 'bridge', name: '谷の吊り橋', x: bx, z: rc(bx), r: 220,
-        desc: 'むかしの人が、谷をわたるためにかけた橋。\n下をくぐると、ぎしぎしと風にゆれていた。' },
-      { id: 'towers', name: '岩の塔', x: XF + 950, z: rc(XF + 950), r: 300,
-        desc: '川にけずられずに残った、赤い岩の塔。\nてっぺんには、小さな木が根をはっている。' },
-    ];
+  paint(o) {
+    const { h, s, n, m, x, z } = o; if (h < -1) return mixc(mixc(K1.wet, K1.bed, 0.5), K1.deep, smooth(-3, -34, h));
+    let c = mixc(K1.grass, K1.grass2, clamp(0.5 + n * 1.6 + m * 0.3)); c = mixc(c, K1.forest, smooth(0.0, 0.25, n + o.c * -0.12) * 0.75);
+    const v = hyp(x - 1900, z + 2500), hot = smooth(2700, 1300, v + n * 900) * smooth(260, 620, h);
+    c = mixc(c, mixc(K1.dry, K1.red, clamp(0.3 + m)), smooth(300, 640, h) * 0.7); c = mixc(c, mixc(K1.ash, K1.dark, clamp(0.5 + m * 0.8)), hot);
+    c = mixc(c, mixc(K1.red, K1.dark, clamp(0.5 + n * 2)), smooth(780, 1100, h) * 0.75);
+    c = mixc(c, mixc(K1.rock, K1.red, clamp(0.2 + n)), smooth(0.55, 0.95, s)); return mixc(K1.sand, c, smooth(2.5, 9 + n * 6, h));
   },
+  strips: [{ id: 'home', name: 'なぎさ飛行場', x: -2500, z: 3100, ang: 62, len: 900, kind: 'grass' }, { id: 'away', name: 'みさき分校前', x: 4300, z: 4500, ang: 105, len: 760, kind: 'dirt' }],
+  docks: [[-900, 1700], [3300, 2200]],
+  trees: [{ k: 'palm', d: 1.8, lo: 2, hi: 40, sl: 0.4 }, { k: 'broad', d: 3.4, lo: 12, hi: 520, sl: 0.62, n: -0.04 }, { k: 'bush', d: 0.8, lo: 5, hi: 700, sl: 0.7 }, { k: 'rock', d: 0.28, lo: -4, hi: 1500, sl: 2 }],
+  route: [[-1500, 2500, 60], [600, 2300, 50], [2600, 1700, 70], [4700, 500, 120], [4300, -2600, 200], [1900, -4700, 260], [-900, -4600, 140], [-3000, -3900, 50], [-4300, -2600, 50], [-5000, -300, 150], [-4600, 1700, 90], [-3300, 3300, 80]],
+  spots: [
+    { id: 'crater', name: '火の山の火口', at: [1900, -2500], make: 'volcano', r: 620, text: '地面の下で、星がまだ生まれている。\n風よけの帽子をおさえて、赤い池をのぞいた。' },
+    { id: 'light', name: '一本松の灯台', at: [-600, 1500], on: 'coast', make: 'lighthouse', r: 330, text: '灯台守のおじいさんは、飛行機が通るたびに\n白いハンカチをふってくれる。' },
+    { id: 'atoll', name: 'わすれ環礁', at: [-3900, -3300], on: 'any', make: 'sail', r: 620, text: '海にうかんだ、まるい首かざり。\n内がわの水だけ、いつも朝の色をしている。' },
+    { id: 'wreck', name: 'ねむる貨物船', at: [-4400, 700], on: 'shoal', make: 'wreck', r: 330, text: '船首に名前が残っている。「第三ゆうひ丸」。\nいまは魚たちの団地。' },
+    { id: 'whale', name: 'くじらの通り道', at: [1500, 2700], on: 'water', make: 'whale', r: 420, text: '大きな背中がゆっくり上がって、\nしお吹きに小さな虹がかかった。' },
+    { id: 'torii', name: '沖の鳥居', at: [3300, 2900], on: 'shoal', make: 'torii', r: 300, text: '潮がひくと、歩いて渡れるという。\n空から行くのは、ずるいだろうか。' },
+  ],
+  letters: [
+    { from: '灯台守の徳さん', to: '分校の子どもたち', body: '先週は、流れ星を十七こ数えました。\nきみたちの方が目がよいので、きっともっと見つけたでしょう。' },
+    { from: 'パン屋のみどり', to: '分校の先生', body: 'パンの耳を、たっぷり入れておきました。\nカモメにあげる分と、先生のおやつの分です。' },
+    { from: '第三ゆうひ丸の元船長', to: '海を見ているだれか', body: '船は沈みましたが、わたしは元気です。\n夕日のよい場所を、いくつか知っています。' },
+  ],
 };
 
-// ---------------------------------------------------------------------------
-// 3. 雪嶺の峡湾
-// ---------------------------------------------------------------------------
-const fz = (x) => 380 * Math.sin(x * 0.0008 + 0.2) + 160 * Math.sin(x * 0.0021 + 2);
-const fjord = {
-  id: 'fjord',
-  horizon: { min: 300, max: 1300, snow: 650, color: 0x7d8494 },
-  strip: { x: 300, z: -700, ang: Math.PI / 2, len: 560 }, // 滑走路(x, z は真ん中、ang は向き)
-  name: '雪嶺の峡湾',
-  en: 'Snowpeak Fjord',
-  sub: '雪の山にかこまれた、深い入り江',
-  intro: '氷河がけずった谷に、海が入りこんでいる。\n雪の山なみの間を、すべるように飛ぼう。',
-  seed: 37,
-  sky: {
-    top: 0x5a95cf, horizon: 0xd3e5ee, bottom: 0xbcd3de, sun: 0xffffff, sunDir: [0.4, 0.62, 0.68], sunI: 2.2, sunSize: 0.8,
-    hemiSky: 0xe0eef8, hemiGround: 0x5a6670, hemiI: 1.25, fog: 0xcfdde8, fogNear: 450, fogFar: 3000,
-    water: 0x2e6a82, waterSpec: 0xffffff, cloud: 0xffffff, cloudTint: 0xd8e4ee, clouds: 30, cloudY: [650, 1000],
+// ===== 2. 大峡谷 =====
+const K2 = H({ top: '#b98d56', top2: '#8f8a4e', r1: '#c26b42', r2: '#a34f35', r3: '#d99a68', r4: '#8a4031', r5: '#e3b98a', sand: '#d8b98a', grn: '#6f8a45', bed: '#6f8f7a', deep: '#255a5c' });
+const strata = [K2.r2, K2.r1, K2.r3, K2.r1, K2.r4, K2.r5, K2.r1, K2.r2, K2.r3, K2.r4, K2.r1, K2.r5, K2.r2];
+const river = (z) => 1500 * Math.sin(z / 2300) + 620 * Math.sin(z / 980 + 1);
+const kyokoku = {
+  id: 'kyokoku', seed: 23, name: '千尺の大峡谷', kana: 'せんじゃくのだいきょうこく', time: 'asa', sunAz: 118, wind: [3, -2],
+  desc: '赤い地層がどこまでも続く谷。滝のしぶきと、谷風にのって。',
+  fog: [0.00006, 0.0022, 0.00001], clouds: [1500, 2500, 60, 1], water: { shallow: '#6fb7a0', deep: '#1c5f66', clear: 6, wave: 0.7 }, erode: { drops: 60000, power: 0.55 }, sunnyRock: true,
+  height(x, z, n) {
+    const w = n.fbm(x / 1500, z / 1500, 4), top = 560 + n.fbm(x / 3600 + 9, z / 3600, 3) * 170 + n.fbm(x / 500, z / 500, 3) * 26;
+    let d = Math.abs(x - river(z)); for (const [cx, cz, R] of [[river(4300), 4300, 620], [river(-3900), -3900, 700]]) d = Math.min(d, Math.max(0, hyp(x - cx, z - cz) - R + 150));
+    const side = n.ridge(x / 2300 + 3, z / 2300 + 7, 3); // 枝わかれした谷
+    let t = smooth(150, 1750, d + w * 900 - Math.max(0, side - 0.62) * 2300); const wall = smooth(130, 300, d + w * 60);
+    const q = t * 5, f = Math.floor(q), e = smooth(0.35, 0.8, q - f); t = (f + e) / 5; // 階段のような地層
+    let h = lerp(-14, top, t) * wall + (wall - 1) * 14 + wall * 16;
+    const m = n.fbm(x / 1250 + 30, z / 1250, 3); if (m > 0.16) h += 330 * smooth(0.16, 0.24, m) * smooth(0.75, 1, t); // 卓上の山
+    const sp = n.n(x / 210 + 9, z / 210 + 4); if (sp > 0.42 && t > 0.08 && t < 0.62) h += 210 * smooth(0.42, 0.6, sp); // 塔のような岩
+    return h;
   },
-  particles: 'snow',
-  windBase: 2.2,
-  spawn: { x: 0, z: fz(0), dir: [1, 0.3] },
-  // 平らな所:山小屋、入り江の村2つ(高さ 8m の岸辺のたな)
-  flats: [[520, fz(520) + 330, 70], [-150, fz(-150) + 215, 125, 8], [950, fz(950) + 215, 115, 8]],
-  height(N) {
-    return (x, z) => {
-      const r = N.ridged(x * 0.0006 + 5, z * 0.0006 - 3, 5);
-      let h = Math.pow(r, 1.5) * 820 + N.fbm(x * 0.002, z * 0.002, 3) * 60 + 40;
-      const d = Math.abs(z - fz(x));
-      h = lerp(h, -70, 1 - smooth(110, 430, d));
-      h = Math.max(h, 1150 * bump(x, z, 980, 1020, 230) - 160, 1060 * bump(x, z, 1230, 1230, 210) - 160);
-      const gl = bump(x, z, -950, 820, 300);
-      h = lerp(h, 220 + (z - 820) * 0.5, gl * 0.85);
-      h = lerp(h, Math.min(h, -40), 1 - smooth(60, 120, Math.hypot(x + 600, z - fz(-600))));
-      return h + ring(x, z) * 300;
-    };
+  paint(o) {
+    const { h, s, n, m } = o; if (h < -0.5) return mixc(K2.bed, K2.deep, smooth(-1, -12, h));
+    const y = (h + n * 46 + m * 8) / 47, i = Math.floor(y), a = strata[((i % 13) + 13) % 13], b = strata[(((i + 1) % 13) + 13) % 13]; let c = mixc(a, b, smooth(0.72, 1, y - i));
+    const f = smooth(0.5, 0.24, s); c = mixc(c, mixc(K2.top, K2.sand, clamp(0.4 + n * 1.4)), f * 0.8); c = mixc(c, K2.top2, f * smooth(430, 560, h) * clamp(0.5 + n * 2 + m * 0.4) * 0.85);
+    return mixc(c, K2.grn, smooth(46, 12, h) * f * 0.85);
   },
-  color(h, ny, x, z, N) {
-    if (h < 0) return underwater(h, 0x7c7f80, 0x24566a);
-    if (h < 6) return 0x7d7a74;
-    const g = bump(x, z, -950, 820, 300);
-    if (g > 0.35 && h > 60) return mix(0xdcecf2, 0xa9d1e2, N.n2(x * 0.03, z * 0.03) * 0.5 + 0.5);
-    const snow = 360 + N.fbm(x * 0.004, z * 0.004, 2) * 90;
-    if (h > snow && ny > 0.55) return mix(0xf4f7f8, 0xe2eaee, N.n2(x * 0.02, z * 0.02) * 0.5 + 0.5);
-    if (ny < 0.7) return mix(0x7e7d80, 0x939096, N.n2(x * 0.02, z * 0.02) * 0.5 + 0.5);
-    if (h > snow - 80) return 0x8a8c7a;
-    return mix(0x6f8e5a, 0x86985f, N.n2(x * 0.01, z * 0.01) * 0.5 + 0.5);
-  },
-  trees: [
-    { kind: 'pine', count: 1600, ok: (h, ny) => h > 6 && h < 260 && ny > 0.8 },
-    { kind: 'snowpine', count: 800, ok: (h, ny) => h > 220 && h < 380 && ny > 0.82 },
+  strips: [{ id: 'home', name: '崖の上飛行場', x: -3300, z: 2300, ang: 12, len: 950, kind: 'dirt' }, { id: 'away', name: '観測所の原っぱ', x: 3900, z: -3300, ang: 155, len: 800, kind: 'grass' }],
+  docks: [[river(4300), 4300], [river(-3900), -3900]],
+  trees: [{ k: 'pine', d: 0.9, lo: 380, hi: 1100, sl: 0.42, n: 0.02 }, { k: 'bush', d: 1.3, lo: 6, hi: 1000, sl: 0.5 }, { k: 'broad', d: 1.2, lo: 1.5, hi: 60, sl: 0.5 }, { k: 'rock', d: 0.6, lo: 0, hi: 1100, sl: 1.4, col: '#b06a48' }],
+  route: [[-2200, 1500, 50], [river(600), 600, 110], [river(-700), -700, 95], [river(-2000), -2000, 95], [river(-3400), -3400, 90], [river(-4900), -4900, 110], [900, -6200, 80], [3300, -5400, 80], [4200, -2600, 60], [3600, 0, 80], [2600, 2600, 70], [river(4300), 4500, 100], [-1500, 5000, 70], [-3700, 3600, 60]],
+  falls: [[-0.1, -2900, -1], [0, 1500, 1], [0, -5200, 1]],
+  spots: [
+    { id: 'falls', name: '大瀑布「しらぎぬ」', at: [river(1500), 1500], make: 'none', fall: 1, r: 520, text: '水が落ちるのに、七つ数えるほどかかる。\nしぶきの中を通ると、つばさが洗われた。' },
+    { id: 'arch', name: '天の橋', at: [2500, -900], on: 'high', make: 'arch', r: 380, text: '風が何万年もかけて、くぐり穴をあけた。\nくぐれるのは、鳥と、あなたくらい。' },
+    { id: 'bridge', name: '廃線の鉄橋', at: [river(-1300), -1300], on: 'any', make: 'bridge', r: 420, text: '最後の汽車が通ったのは、三十年前。\nいまもときどき、枕木が鳴るそうだ。' },
+    { id: 'spire', name: 'きょうだい岩', at: [-1500, -600], on: 'high', make: 'spire', r: 360, text: '背の順にならんだ三つの岩。\n末っ子の上には、ワシの巣がある。' },
+    { id: 'obs', name: '星見の観測所', at: [4600, -2700], on: 'flat', make: 'dome', r: 330, text: '昼間はドームをとじて、ねむっている。\n「夜勤明けにつき、お静かに」の札。' },
+    { id: 'ball', name: '風待ちの気球たち', at: [-3000, -3700], on: 'flat', make: 'balloons', r: 420, text: '朝の風がおさまるのを待って、\n色とりどりの気球が、ふくらみはじめる。' },
   ],
-  path: [
-    [0, fz(0), 40], [600, fz(600), 50], [980, 820, 160], [1250, 1050, 220], [1500, fz(1500), 60],
-    [1100, fz(1100) - 500, 200], [520, fz(520) + 330, 50], [-200, fz(-200) + 500, 160],
-    [-950, 760, 60], [-600, fz(-600), 14], [-1300, fz(-1300), 50], [-700, fz(-700) - 600, 180],
+  letters: [
+    { from: '売店のハナさん', to: '観測所の夜番さん', body: 'こおった星、というお菓子を作りました。\nただの金平糖ですが、名前をつけるとおいしいのです。' },
+    { from: '元・機関士', to: '鉄橋の見えるひと', body: '橋の三番目の橋げたに、\nむかし妻の名前を小さく書きました。まだありますか。' },
+    { from: '地質学の先生', to: '観測所の台長', body: 'きみは上を見て百億年、わたしは下を見て二億年。\nたまには間をとって、お茶でも飲みましょう。' },
   ],
-  thermals: [[400, fz(400) - 500], [-900, 500], [1300, 600], [-1300, fz(-1300) + 500], [200, fz(200) + 600]],
-  build(ctx) {
-    const cx = 520, cz = fz(520) + 330;
-    ctx.add(M.cabin({ wall: 0xa8603f, roof: 0x3d4b6e, lit: true }), cx, cz, { exclude: 40, rot: 2.6, smoke: true, solid: 6, top: 10 });
-    const ice = ctx.add(M.iceArch(26), -600, fz(-600), { y: 0, alignPath: true, exclude: 30 });
-    ctx.gate(ice, 'くぐった!氷のアーチ', 14, 20);
-    ctx.boats([[300, fz(300)], [-1100, fz(-1100)], [1300, fz(1300)]], [M.COL.red, M.COL.yellow, M.COL.red], 70);
-    ctx.add(M.pier(34), 40, fz(40) + 300, { y: 0, rot: Math.PI });
-    // 入り江の村(赤い木の家と、水ぎわの舟小屋)
-    buildVillage(ctx, { x: -150, z: fz(-150) + 220, r: 62, n: 11, style: 'nordic', water: 4, seed: 41 });
-    buildVillage(ctx, { x: 950, z: fz(950) + 220, r: 56, n: 9, style: 'nordic', water: 3, seed: 42 });
-    return [
-      { id: 'glacier', name: '青い氷河', x: -950, z: 820, r: 330,
-        desc: '何千年もかけて、ゆっくり流れてきた氷。\n割れ目の奥は、海よりも青い。' },
-      { id: 'hut', name: '山の小屋', x: cx, z: cz, r: 200,
-        desc: '煙突から、あたたかそうな煙。\nスープのにおいが、ここまでとどきそう。' },
-      { id: 'twin', name: '双子の峰', x: 1100, z: 1120, r: 360,
-        desc: 'ならんでそびえる、ふたつの頂。\n山の人たちは「兄さん」「妹」とよんでいる。' },
-      { id: 'icearch', name: '氷のアーチ', x: -600, z: fz(-600), r: 200,
-        desc: '氷河からはなれた氷が、門のかたちに残った。\n春がくるまでの、期間限定の門。' },
-    ];
-  },
 };
 
-// ---------------------------------------------------------------------------
-// 4. オーロラの湖
-// ---------------------------------------------------------------------------
+// ===== 3. 雪の峰と入り江 =====
+const K3 = H({ snow: '#f1f5fa', snow2: '#d3e0ee', rock: '#6b6a70', rock2: '#8b8782', grass: '#7d9150', grass2: '#a39f5c', forest: '#33513f', shore: '#8f8b80', bed: '#4c7a80', deep: '#123a4c', ice: '#a9d5e8' });
+const fj = (z) => 1100 * Math.sin(z / 2500 + 0.6) + 420 * Math.sin(z / 1050) - 400;
+const setsurei = {
+  id: 'setsurei', seed: 37, valley: true, name: '雪の峰と入り江', kana: 'ゆきのみねといりえ', time: 'hiru', sunAz: 208, wind: [4, 3],
+  desc: '海からいっきにそびえる雪山と、深い入り江。山はだの上昇気流が強い。',
+  fog: [0.00005, 0.003, 0.00001], clouds: [1100, 2300, 72, 1], water: { shallow: '#4fa3a0', deep: '#0b3a50', clear: 10, wave: 0.65 }, erode: { drops: 120000, power: 0.75 },
+  height(x, z, n) {
+    const w = n.fbm(x / 1700, z / 1700, 4), d = Math.min(Math.abs(x - fj(z)), hyp(x + 4300, z - 3600) * 0.62, Math.abs(z - 900 - 500 * Math.sin(x / 1300)) + smooth(-200, -3000, x) * -200 + (x > -300 ? 2600 : 0) * smooth(-900, -100, x));
+    const m = smooth(260, 3000, d + w * 700); let h = lerp(-55, 60, smooth(210, 460, d + w * 240));
+    const r = n.ridge(x / 4300 + 1.7, z / 4300 + 6.1, 5), mount = Math.pow(m, 0.9) * (220 + 2350 * Math.pow(r, 1.5)); h += mount;
+    const p = hyp(x - 3400, z + 2600) / 2600; if (p < 1) h += 900 * Math.pow(1 - p, 1.6) * (0.7 + 0.5 * n.ridge(x / 800, z / 800, 4));
+    return h;
+  },
+  paint(o) {
+    const { h, s, n, m, c: cv } = o; if (h < -0.5) return mixc(K3.bed, K3.deep, smooth(-1, -26, h));
+    let c = mixc(K3.grass, K3.grass2, clamp(0.45 + n * 1.7 + m * 0.3)); c = mixc(c, K3.forest, smooth(-0.05, 0.12, n) * smooth(620, 420, h) * 0.8);
+    const rk = mixc(K3.rock, K3.rock2, clamp(0.5 + m * 0.8 + n)); c = mixc(c, rk, clamp(smooth(480, 860, h + n * 260) + smooth(0.62, 1.0, s)));
+    const sn = smooth(520, 800, h + n * 300 - s * 230 + cv * -30); c = mixc(c, mixc(K3.snow, K3.snow2, clamp(0.4 + m * 0.5 - cv * 0.2)), sn * smooth(1.9, 1.25, s)); return mixc(K3.shore, c, smooth(1.5, 8, h));
+  },
+  strips: [{ id: 'home', name: '入り江の飛行場', x: -4900, z: 1900, ang: 100, len: 900, kind: 'grass', min: 12 }, { id: 'away', name: '氷河口の仮設滑走路', x: fj(-4700) + 900, z: -4700, ang: 170, len: 780, kind: 'dirt', min: 14 }],
+  docks: [[-4300, 3600], [fj(-3700), -3700]],
+  trees: [{ k: 'fir', d: 3.4, lo: 6, hi: 640, sl: 0.72, n: -0.1 }, { k: 'snowfir', d: 1.0, lo: 560, hi: 900, sl: 0.7 }, { k: 'bush', d: 0.5, lo: 4, hi: 500, sl: 0.5 }, { k: 'rock', d: 0.7, lo: 0, hi: 2200, sl: 1.5 }],
+  route: [[-3700, 1500, 60], [-1900, 1200, 70], [fj(0), 0, 80], [fj(-1500), -1500, 70], [fj(-2700), -2700, 80], [900, -3200, 90], [1900, -2700, 90], [2300, -600, 90], [2100, 1300, 90], [1900, 3000, 90], [fj(4200), 4300, 90], [-2300, 4600, 90], [-4300, 3500, 60]],
+  spots: [
+    { id: 'peak', name: '主峰「しろがね」', at: [3400, -2600], on: 'peak', make: 'flag', r: 560, text: 'てっぺんの小さな旗は、だれが立てたのだろう。\nここから先は、空しかない。' },
+    { id: 'lodge', name: '峠のランプ小屋', at: [-1900, -2300], on: 'flat', make: 'lodge', r: 320, text: 'えんとつの煙が、まっすぐ上がっていたら晴れ。\nシチューの匂いが、ここまで届く気がする。' },
+    { id: 'ice', name: '青い氷河', at: [2100, -4600], on: 'high', make: 'glacier', r: 520, text: '一日に、つめの幅ほどだけ動く川。\n急いでいるのは、いつもこちらの方だ。' },
+    { id: 'village', name: '赤い屋根の漁村', at: [-3600, 2400], on: 'coast', make: 'village', r: 420, text: '船のエンジンと、カモメと、だれかの鼻歌。\n屋根の赤は、吹雪の日に家を見つけるため。' },
+    { id: 'fallN', name: '七つ下がりの滝', at: [fj(2600), 2600], make: 'none', fall: 0, r: 480, text: '雪どけ水が、七回休んでから海に入る。\n急がば休め、ということらしい。' },
+    { id: 'steam', name: '郵便船「かもめ丸」', at: [fj(-2300), -2300], on: 'water', make: 'ferry', r: 380, text: '空の郵便屋と、海の郵便屋。\nすれちがう時は、おたがいに汽笛とつばさで挨拶。' },
+  ],
+  falls: [[0, 2600, 1], [0, -1200, -1], [0, 4900, -1]], fallPath: fj,
+  letters: [
+    { from: '漁村の編みもの屋', to: '氷河口の調査隊', body: '手ぶくろを五つ入れました。ふたりなのに五つなのは、\nひとつは必ず、なくすからです。' },
+    { from: '小学二年のリク', to: 'ひょうがの はかせ', body: 'こおりの中に マンモスは いますか。\nいたら、起こさないで そっとしておいてください。' },
+    { from: '郵便船の船長', to: '空の郵便屋さん', body: '宛先は、あなたです。\n毎日おなじ海の上を通ってくれて、ありがとう。' },
+  ],
+};
+
+// ===== 4. 里山と霊峰 =====
+const K4 = H({ g1: '#7f9f48', g2: '#a7b559', g3: '#c3bd66', forest: '#446b36', forest2: '#5e7f3a', rock: '#7d6b62', scoria: '#6a4f52', snow: '#f4f4f6', path: '#c9ab78', pad: '#8fae5c', padw: '#7d95a0', shore: '#b9a77c', bed: '#6b8a72', deep: '#24505a' });
+const satoyama = {
+  id: 'satoyama', seed: 58, name: '里山と霊峰', kana: 'さとやまとれいほう', time: 'yuu', sunAz: 286, wind: [2.5, 1],
+  desc: '棚田と桜と、単線の汽車。夕焼けこやけが聞こえてきそうな、なつかしい里。',
+  fog: [0.000085, 0.0042, 0.000012], clouds: [1000, 1700, 58, 0.9], water: { shallow: '#7fae98', deep: '#214f60', clear: 7, wave: 0.35 }, erode: { drops: 60000, power: 0.6 }, ambience: 'cicada', tint: { yuu: { el: 11, hemi: ['#a3a0c8', '#96705a', 1.25] } },
+  height(x, z, n) {
+    const w = n.fbm(x / 1500, z / 1500, 4); let h = 52 + w * 60;
+    const hill = n.ridge(x / 2100 + 2, z / 2100 + 8, 5); h += 360 * Math.pow(hill, 1.5) * smooth(300, 2600, hyp(x + 900, z - 1300) + w * 700);
+    const f = hyp(x - 3600, z + 4000); const c = 2550 * Math.exp(-f / 1950) * (1 + 0.05 * n.fbm(x / 500, z / 500, 3)); h = lerp(h, 40, smooth(4200, 1500, f)) + Math.min(c, 2190 + n.n(x / 130, z / 130) * 34) - Math.max(0, 240 - f) * 0.7;
+    const l = Math.min(hyp(x - 900, z + 300) / 1250, hyp(x + 100, z + 900) / 950) + w * 0.5; h = lerp(-24, h, smooth(0.72, 1.12, l));
+    const l2 = hyp(x + 5100, z + 3900) / 900 + w * 0.5; h = lerp(-18, h, smooth(0.7, 1.1, l2));
+    // 棚田:なだらかな斜面を段々に
+    const t = smooth(0.02, 0.14, n.fbm(x / 1100 + 20, z / 1100, 2) + 0.05) * smooth(8, 26, h) * smooth(260, 170, h); if (t > 0) { const q = h / 7, i = Math.floor(q); h = lerp(h, (i + smooth(0.55, 0.95, q - i)) * 7, t); }
+    return h;
+  },
+  paint(o) {
+    const { h, s, n, m, x, z } = o; if (h < -0.5) return mixc(K4.bed, K4.deep, smooth(-1, -16, h));
+    let c = mixc(K4.g1, K4.g2, clamp(0.5 + n * 1.5 + m * 0.5)); c = mixc(c, K4.g3, smooth(0.15, 0.5, m) * 0.6);
+    c = mixc(c, mixc(K4.forest, K4.forest2, clamp(0.5 + m)), smooth(0.2, 0.42, s + n * 0.35) * smooth(1250, 850, h));
+    const f = smooth(5200, 2600, hyp(x - 3600, z + 4000)); c = mixc(c, mixc(K4.scoria, K4.rock, clamp(0.5 + m * 0.7 + n)), f * smooth(760, 1180, h + n * 260)); c = mixc(c, K4.snow, f * smooth(1420, 1640, h + m * 130 + n * 420 + o.c * -40));
+    return mixc(K4.shore, c, smooth(1, 6, h));
+  },
+  strips: [{ id: 'home', name: 'すすき野飛行場', x: -2600, z: 2100, ang: 48, len: 880, kind: 'grass' }, { id: 'away', name: '湖北の河川敷', x: -1900, z: -3500, ang: 95, len: 760, kind: 'grass' }],
+  flats: [[-900, 1500, 620, 34], [-4300, 3500, 420, 52]], paddies: [[-900, 1500, 560], [-4300, 3500, 380]], train: true,
+  docks: [[900, -300], [0, -1000]],
+  trees: [{ k: 'sugi', d: 4.6, lo: 30, hi: 1050, sl: 0.85, n: 0.03 }, { k: 'broad', d: 1.5, lo: 8, hi: 700, sl: 0.6 }, { k: 'sakura', d: 1.2, lo: 3, hi: 240, sl: 0.4, n: -0.02 }, { k: 'bush', d: 0.6, lo: 3, hi: 900, sl: 0.6 }, { k: 'rock', d: 0.1, lo: 0, hi: 2200, sl: 1 }],
+  route: [[-1500, 1400, 50], [-300, 1000, 45], [900, 500, 45], [1700, -900, 60], [3600, -900, 80], [6400, -2300, 90], [6900, -5300, 90], [4300, -7000, 90], [1300, -6300, 80], [200, -4600, 70], [-900, -2600, 60], [-3300, -3300, 80], [-5100, -3500, 60], [-5300, -900, 70], [-4700, 1700, 60], [-4000, 3500, 50], [-2700, 3100, 60]],
+  spots: [
+    { id: 'peak', name: '霊峰の頂', at: [3600, -4000], make: 'shrine', r: 640, text: '頂上の小さな社に、五円玉がひとつ。\n「ごえんが ありますように」。' },
+    { id: 'torii', name: '湖の大鳥居', at: [300, -100], on: 'shoal', make: 'torii', r: 320, text: '夕方になると、鳥居の影がまっすぐ岸まで届く。\n神さまが帰ってくる道だという。' },
+    { id: 'sakura', name: '千年ざくら', at: [-3500, 900], on: 'flat', make: 'bigsakura', r: 320, text: 'おじいちゃんのおじいちゃんも、\nこの木の下でお弁当を食べた。' },
+    { id: 'school', name: '木造の分校', at: [-1500, 2500], on: 'flat', make: 'school', r: 320, text: '五時のチャイムが鳴って、校庭のブランコが\nまだすこし揺れている。' },
+    { id: 'mill', name: '丘の風車', at: [-5000, 1100], on: 'high', make: 'windmill', r: 330, text: 'ギイ、ゴトン。ギイ、ゴトン。\n目をとじると、時間の歯車の音に聞こえる。' },
+    { id: 'station', name: '単線の駅', at: [-300, 2300], on: 'flat', make: 'station', r: 360, text: '一時間に一本。乗りおくれても、\nベンチとラムネと、赤とんぼがある。' },
+  ],
+  letters: [
+    { from: 'たばこ屋のおばあちゃん', to: '湖北の孫のユキちゃん', body: '夏休みはいつから来ますか。\nすいかを三つ、井戸に冷やす用意があります。' },
+    { from: '分校の五年生', to: '湖のむこうの五年生', body: 'たこあげ大会の挑戦状です。\n負けたほうが、ラムネをおごること。' },
+    { from: '駅長', to: '忘れものの持ちぬし様', body: '麦わらぼうしを、三十年あずかっています。\nもう小さいかもしれませんが、取りに来てください。' },
+  ],
+};
+
+// ===== 5. 北の氷海 =====
+const K5 = H({ snow: '#e4edf6', snow2: '#b9cde2', rock: '#474c5a', rock2: '#5f6370', moss: '#5a6450', ice: '#8fc3dc', bed: '#3a6478', deep: '#0c2a3e', shore: '#59606a', geo: '#b98a4e' });
 const aurora = {
-  id: 'aurora',
-  horizon: { min: 120, max: 520, snow: 300, color: 0x2d3f55 },
-  tufts: false,
-  strip: { x: 900, z: -700, ang: Math.PI / 2, len: 560 }, // 滑走路(x, z は真ん中、ang は向き)
-  name: 'オーロラの湖',
-  en: 'Aurora Lake',
-  sub: '星ふる夜、ゆらめく光のカーテン',
-  intro: 'しんと冷えた、北の夜。\n空いっぱいに、光のカーテンがゆれている。',
-  seed: 51,
-  night: true,
-  sky: {
-    top: 0x0d1a38, horizon: 0x2b4a6e, bottom: 0x1a2c44, sun: 0xdfe8ff, sunDir: [-0.3, 0.45, 0.84], sunI: 0.9, sunSize: 0.6,
-    hemiSky: 0x7f9fd0, hemiGround: 0x1d2a3a, hemiI: 1.5, fog: 0x203a5a, fogNear: 300, fogFar: 2500,
-    water: 0x1b3a55, waterSpec: 0x9fd8c0, cloud: 0x5a6c8a, cloudTint: 0x203048, clouds: 10, cloudY: [500, 700],
+  id: 'aurora', seed: 71, valley: true, name: '北の氷海', kana: 'きたのひょうかい', time: 'yoru', sunAz: 152, wind: [-4, 2],
+  desc: '流氷のきしむ音と、空いっぱいのオーロラ。夜光塗料の計器がたよりです。',
+  fog: [0.00004, 0.0032, 0.000008], clouds: [1300, 2100, 34, 0.9], cirrus: 0.25, aurora: 1.25, water: { shallow: '#4d93a8', deep: '#082a3e', clear: 12, wave: 0.6, ice: 0.95 }, erode: { drops: 95000, power: 1.0 }, icebergs: 46,
+  height(x, z, n) {
+    const w = n.fbm(x / 2400, z / 2400, 4), a = n.fbm(x / 5200 + 7, z / 5200 + 2, 3);
+    let l = a * 1.6 + w * 0.6 + smooth(1800, 6200, hyp(x - 400, z + 300)) * 0.62 - 0.2; for (const [cx, cz, R] of [[-3300, 2500, 1900], [3500, -3000, 1700], [-800, -900, 700]]) l = Math.max(l, 0.42 * (1.15 - hyp(x - cx, z - cz) / R) + w * 0.4);
+    let h = lerp(-45, 26, smooth(-0.04, 0.1, l)); const m = smooth(0.12, 0.6, l); h += m * (60 + 1500 * Math.pow(n.ridge(x / 2700 + 5, z / 2700, 6), 1.45)); return h + n.n(x / 260, z / 260) * 5;
   },
-  particles: 'snow',
-  windBase: -1.8,
-  spawn: { x: 0, z: -300, dir: [0, 1] },
-  height(N) {
-    return (x, z) => {
-      let h = 55 + N.fbm(x * 0.0009, z * 0.0009, 5) * 150 + N.fbm(x * 0.004, z * 0.004, 3) * 12;
-      const dw = Math.hypot(x * 0.9, z * 1.15) + N.fbm(x * 0.0015 + 9, z * 0.0015, 3) * 420;
-      h = lerp(h, -28, 1 - smooth(650, 950, dw));
-      h = Math.max(h, 70 * bump(x, z, 300, -120, 80) - 20, 50 * bump(x, z, -350, 260, 60) - 20);
-      h = Math.max(h, 430 * bump(x, z, -1150, -950, 360) - 100);
-      return h + ring(x, z) * 320;
-    };
+  paint(o) {
+    const { h, s, n, m, x, z } = o; if (h < -0.5) return mixc(K5.bed, K5.deep, smooth(-1, -26, h));
+    let c = mixc(K5.snow, K5.snow2, clamp(0.4 + m * 0.6 + n * 0.8 - o.c * 0.2)); c = mixc(c, mixc(K5.moss, K5.shore, clamp(0.5 + m)), smooth(0.08, 0.3, n + m * 0.25) * smooth(180, 30, h) * 0.75);
+    c = mixc(c, mixc(K5.rock, K5.rock2, clamp(0.5 + m + n)), smooth(0.6, 0.95, s + n * 0.2)); return mixc(K5.shore, c, smooth(0.5, 5, h));
   },
-  color(h, ny, x, z, N) {
-    if (h < 0) return underwater(h, 0x5d6a72, 0x14304a);
-    if (h < 4) return 0xc9d3dc;
-    if (ny < 0.72) return 0x6b7380;
-    return mix(0xe6edf3, 0xc6d4e2, N.n2(x * 0.01, z * 0.01) * 0.5 + 0.5);
-  },
-  trees: [
-    { kind: 'snowpine', count: 2600, ok: (h, ny) => h > 4 && h < 300 && ny > 0.8 },
+  strips: [{ id: 'home', name: '北端基地', x: -3300, z: 2500, ang: 75, len: 950, kind: 'snow', min: 12 }, { id: 'away', name: '越冬観測小屋', x: 3500, z: -3100, ang: 130, len: 800, kind: 'snow', min: 12 }],
+  docks: [[-1000, 2300], [1900, -1900]],
+  trees: [{ k: 'snowfir', d: 1.5, lo: 6, hi: 420, sl: 0.5, n: 0.06 }, { k: 'rock', d: 0.6, lo: 0, hi: 1500, sl: 1.4 }],
+  route: [[-2000, 2000, 60], [-700, 1300, 45], [700, 700, 45], [2100, 200, 60], [3600, -900, 90], [4400, -2900, 90], [3300, -4700, 100], [1200, -4300, 70], [-300, -2700, 60], [-1900, -1700, 60], [-3700, -1100, 90], [-4700, 700, 90], [-4300, 2500, 80]],
+  spots: [
+    { id: 'berg', name: '氷の門', at: [900, 1000], on: 'water', make: 'icearch', r: 380, text: '一万年前の雪が、門の形になってうかんでいる。\n来年には、もうちがう形。' },
+    { id: 'base', name: '越冬隊のドーム', at: [3000, -2500], on: 'flat', make: 'dome', r: 330, text: '窓の明かりがひとつ。\n今夜の当番は、レコードをかけて起きている。' },
+    { id: 'geyser', name: '間欠泉の原', at: [-800, -900], on: 'any', make: 'geyser', r: 380, text: '地球のため息は、白くてあたたかい。\nだいたい三十秒に一回。' },
+    { id: 'ship', name: '氷にとざされた帆船', at: [1700, -1900], on: 'water', make: 'iceship', r: 340, text: '船長の日誌の最後のページ。\n「星がきれいなので、もうすこしここにいる」。' },
+    { id: 'whale', name: '一角の群れ', at: [-900, 3200], on: 'water', make: 'whale', r: 420, text: '氷の割れ目から、つぎつぎに顔を出す。\n白い息が、オーロラの色に染まる。' },
+    { id: 'light', name: '最果ての灯', at: [-2200, 700], on: 'coast', make: 'lighthouse', r: 330, text: 'ここより北に、もう灯りはない。\nだから、とびきり明るくしてある。' },
   ],
-  path: [
-    [0, -300, 40], [300, -120, 40], [700, 300, 80], [200, 1300, 380], [-500, 1200, 420], [-700, 400, 120],
-    [-350, 260, 40], [-800, -500, 90], [-1150, -950, 60], [-400, -1100, 120],
+  letters: [
+    { from: '基地の炊事係', to: '越冬小屋の三人', body: 'カレーの缶を送ります。ふくじん漬けも入れました。\nこれで、あと百日は戦えます。' },
+    { from: 'むすめより', to: 'お父さん', body: 'こっちの桜が咲きました。写真を入れます。\nそっちは、ずっと夜って本当ですか。' },
+    { from: '天文台の新人', to: '灯台を守るひと', body: 'あなたの灯りを、はじめは新しい星だと思って\n名前をつけてしまいました。いまも、そう呼んでいます。' },
   ],
-  thermals: [[-1150, -950], [600, 900], [-800, 300], [900, -700]],
-  build(ctx) {
-    const shore = ctx.findShore(0, 0, 0.75, 6);
-    ctx.add(M.cabin({ wall: 0x7a4a36, roof: 0x3a3f5c, lit: true }), shore.x, shore.z, { exclude: 40, rot: -0.7 + Math.PI, smoke: true, solid: 6, top: 10 });
-    ctx.add(M.cabin({ wall: 0x8a5a3a, roof: 0x5a3a3a, lit: true, scale: 0.8 }), shore.x + 28, shore.z + 16, { exclude: 30, rot: 2.0, solid: 5, top: 9 });
-    ctx.add(M.observatory(), -1150, -950, { exclude: 40, rot: 0.8, solid: 6, top: 12 });
-    ctx.add(M.lantern(0xffc870), 300, -120, { exclude: 18 });
-    ctx.add(M.pier(30), shore.x - Math.cos(0.75) * 24, shore.z - Math.sin(0.75) * 24, { y: 0, rot: -Math.PI / 2 - 0.75 });
-    ctx.aurora(0, 1300);
-    // 湖畔の小さな村と、たき火
-    buildCabins(ctx, { x: shore.x + Math.cos(0.75) * 70, z: shore.z + Math.sin(0.75) * 70, r: 110, n: 9, seed: 51 });
-    buildCabins(ctx, { x: -900, z: 300, r: 100, n: 6, seed: 52 });
-    return [
-      { id: 'cabin', name: '湖畔の小屋', x: shore.x, z: shore.z, r: 220,
-        desc: '窓にともる、オレンジ色のあかり。\nだれかがココアをいれて、空を見あげている。' },
-      { id: 'lights', name: '光のカーテンの下', x: 0, z: 1250, r: 600, minY: 300,
-        desc: '見あげても、見おろしても、光の波。\n音はないのに、しゃらしゃらと聞こえる気がする。' },
-      { id: 'hill', name: '星見の丘', x: -1150, z: -950, r: 240,
-        desc: '丘の上の、ちいさな天文台。\n今夜は望遠鏡より、目で見るほうがきれい。' },
-      { id: 'islet', name: '小島のともしび', x: 300, z: -120, r: 160,
-        desc: '湖にうかぶ小島に、ひとつだけ灯ろう。\n帰り道をまちがえないための目じるし。' },
-    ];
-  },
 };
-
-// ---------------------------------------------------------------------------
-// 5. 花と風車の丘
-// ---------------------------------------------------------------------------
-const rz = (x) => 320 * Math.sin(x * 0.0009 + 0.5) + 120 * Math.sin(x * 0.0023 + 2.1);
-const FLOWERS = [0xeaa0b6, 0xf0d36a, 0xb7a0dc, 0xf6f1e4, 0xeca463, 0x9cc069, 0xe3778d];
-function flowerAt(x, z, h, ny, N) {
-  const near = Math.hypot(x - 600, z - 470) < 380;
-  const field = N.n2(x / 240 + 3, z / 240 - 1) + (near ? 0.8 : 0);
-  if (field > 0.3 && ny > 0.86 && h > 3 && h < 230) {
-    const fx = Math.floor(x / 240), fzz = Math.floor(z / 240);
-    const id = Math.abs((fx * 73856093) ^ (fzz * 19349663));
-    const a = (id % 4) * 0.8;
-    const s = Math.floor((x * Math.cos(a) + z * Math.sin(a)) / 18);
-    return FLOWERS[Math.abs(s + id) % FLOWERS.length];
-  }
-  return -1;
-}
-const hills = {
-  isFlower: (x, z, h, ny, N) => flowerAt(x, z, h, ny, N) >= 0,
-  id: 'hills',
-  horizon: { min: 80, max: 380, color: 0x7fae5c },
-  strip: { x: -500, z: -700, ang: Math.PI / 2, len: 560 }, // 滑走路(x, z は真ん中、ang は向き)
-  name: '花と風車の丘',
-  en: 'Windmill Hills',
-  sub: '春の花畑と、のんびりまわる風車',
-  intro: 'あたたかい午後。\n花畑の上を、風車といっしょに風がわたっていく。',
-  seed: 67,
-  sky: {
-    top: 0x86c2e6, horizon: 0xfbf0d6, bottom: 0xeee6cf, sun: 0xfff3da, sunDir: [-0.45, 0.55, 0.7], sunI: 2.0, sunSize: 1,
-    hemiSky: 0xeaf4fa, hemiGround: 0x7a8a5a, hemiI: 1.2, fog: 0xf1ead4, fogNear: 400, fogFar: 2800,
-    water: 0x5c9fb6, waterSpec: 0xffffff, cloud: 0xffffff, cloudTint: 0xf2e6da, clouds: 30, cloudY: [380, 620],
-  },
-  particles: 'petals',
-  windBase: 0.2,
-  spawn: { x: -1000, z: rz(-1000), dir: [1, 0.2] },
-  flats: [[-150, 650, 160]],
-  height(N) {
-    return (x, z) => {
-      let h = 70 + N.fbm(x * 0.0006, z * 0.0006, 4) * 190 + N.fbm(x * 0.003, z * 0.003, 2) * 14;
-      const d = Math.abs(z - rz(x));
-      // 川:水の通り道と、なだらかな谷の斜面(がけにしない)
-      h = Math.min(h, -10 + Math.max(0, d - 42) * 0.55);
-      h = lerp(h, -10, 1 - smooth(30, 60, d));
-      h = lerp(h, Math.min(h, -14), 1 - smooth(200, 330, Math.hypot(x + 1000, z - rz(-1000))));
-      h = Math.max(h, 300 * bump(x, z, 750, -850, 360) - 60);
-      return h + ring(x, z) * 300;
-    };
-  },
-  color(h, ny, x, z, N) {
-    if (h < 0) return underwater(h, 0xb8b090, 0x3c7f92);
-    if (h < 3) return 0xd9cfa8;
-    if (ny < 0.75) return 0x9a9a6a;
-    const f = flowerAt(x, z, h, ny, N);
-    if (f >= 0) return f;
-    return mix(0x95bf6a, 0x7fae5c, N.n2(x * 0.01, z * 0.01) * 0.5 + 0.5);
-  },
-  trees: [
-    { kind: 'round', count: 1100, ok: (h, ny, c) => h > 4 && ny > 0.8 && !c.flower },
-    { kind: 'blossom', count: 500, ok: (h, ny, c) => h > 4 && h < 160 && ny > 0.85 && !c.flower },
-    { kind: 'bush', count: 600, ok: (h, ny, c) => h > 3 && ny > 0.8 && !c.flower },
-  ],
-  path: [
-    [-1000, rz(-1000), 35], [-500, rz(-500), 30], [-150, 650, 70], [300, rz(300), 18], [600, 470, 45],
-    [750, -850, 300], [1300, rz(1300), 60], [1000, 900, 120], [200, 1300, 110], [-800, 1000, 100], [-1500, rz(-1500) - 300, 80],
-  ],
-  thermals: [[750, -850], [-600, -700], [600, 800], [-900, 600], [1200, -200]],
-  build(ctx) {
-    const vx = -150, vz = 650;
-    const R = ctx.R;
-    const walls = [0xf2e8d2, 0xe8d0b0, 0xf4eee0, 0xd9c4a0];
-    const roofs = [M.COL.red, 0x3d4b6e, 0xc9874a, 0x7a9a6a];
-    for (let i = 0; i < 14; i++) {
-      const a = R() * Math.PI * 2, r = 30 + R() * 110;
-      ctx.add(M.house(walls[i % 4], roofs[(i * 3) % 4], i), vx + Math.cos(a) * r, vz + Math.sin(a) * r, { rot: R() * 6, exclude: 14, solid: 5, top: 10 });
-    }
-    [[vx - 140, vz - 40], [vx + 150, vz + 30], [vx + 20, vz + 170], [400, -300], [-700, -500], [1100, 300], [-1200, 900], [900, 1200]]
-      .forEach(([x, z], i) => ctx.add(M.windmill(i + 1), x, z, { rot: 0.4 + R() * 0.3, exclude: 20, solid: 4, top: 20 }));
-    const bx = 300, slope = 0.0009 * 320 * Math.cos(bx * 0.0009 + 0.5) + 0.0023 * 120 * Math.cos(bx * 0.0023 + 2.1);
-    const br = Math.PI / 2 - Math.atan(slope);
-    ctx.add(M.stoneBridge(90), bx, rz(bx), { y: -6, rot: br, exclude: 0 });
-    ctx.deck(bx, rz(bx), Math.cos(br), -Math.sin(br), 50, 4, () => -6 + 90 * 0.45 / 2 * 0.95 - 0.8 + 0.6, 45);
-    ctx.add(M.bigTree(), 750, -850, { exclude: 40, solid: 3, top: 35 });
-    ctx.floaters([[0xe3778d, 0xf6f1e4], [0xf0d36a, 0x6aa0c8], [0x7fae5c, 0xf4eee0], [0xc65a43, 0xf0d36a]]);
-    // 農家(家・赤い納屋・サイロ・干し草)
-    [[-1150, -150], [1150, -350], [450, 950], [-700, 1050], [1350, 650]].forEach(([x, z], i) =>
-      buildVillage(ctx, { x, z, r: 45, n: 4, style: 'farm', farm: true, seed: 60 + i }));
-    // ひとまわりする鉄道と、村の駅
-    buildRailway(ctx, [[-1550, -650], [-700, -1200], [300, -1350], [1300, -900], [1600, 100], [1150, 1050],
-      [200, 1250], [-450, 1000], [-1050, 1150], [-1650, 350]], { station: [-300, 900] });
-    ctx.boats([[-1000, rz(-1000) + 80]], [M.COL.yellow], 30);
-    return [
-      { id: 'village', name: '風車の村', x: vx, z: vz, r: 260,
-        desc: 'パンを焼くにおいと、風車のきしむ音。\n村の人たちが、空にむかって手をふっている。' },
-      { id: 'field', name: '花畑の海', x: 600, z: 470, r: 300, maxY: 220,
-        desc: '見わたすかぎり、色とりどりの花のしま。\n低く飛ぶと、あまい香りがする…気がする。' },
-      { id: 'sbridge', name: '石の橋', x: bx, z: rz(bx), r: 200,
-        desc: '何百年もまえからある、まるい石の橋。\nアーチの下を、小舟がくぐっていく。' },
-      { id: 'tree', name: '丘の一本木', x: 750, z: -850, r: 260,
-        desc: 'いちばん高い丘に、大きな木がひとつ。\n木かげで昼寝をするのに、ちょうどいい。' },
-    ];
-  },
-};
-
-
-// ---------------------------------------------------------------------------
-// 6. 港町と時計台(地上ののりもので走れる街)
-// ---------------------------------------------------------------------------
-const town = {
-  id: 'town',
-  horizon: { min: 120, max: 560, color: 0x6f9a60 },
-  noScatter: (x, z) => inTown(x, z, 30),
-  strip: { x: 0, z: -1000, ang: Math.PI / 2, len: 560 }, // 滑走路(x, z は真ん中、ang は向き)
-  name: '港町と時計台',
-  en: 'Harbor Town',
-  sub: '碁盤の目の街と、海辺の観覧車',
-  intro: '坂と港のある、ちいさな街。\n空からながめても、車や原付で走ってもいい。',
-  seed: 83,
-  sky: {
-    top: 0x82b6e2, horizon: 0xf7e8cf, bottom: 0xe8dcc0, sun: 0xfff1d6, sunDir: [0.35, 0.5, 0.8], sunI: 2.1, sunSize: 1,
-    hemiSky: 0xeaf2f8, hemiGround: 0x8a7a62, hemiI: 1.2, fog: 0xf0e8d6, fogNear: 400, fogFar: 2800,
-    water: 0x5a98b4, waterSpec: 0xffffff, cloud: 0xffffff, cloudTint: 0xf2e6da, clouds: 26, cloudY: [380, 640],
-  },
-  particles: null,
-  windBase: 1.2,
-  spawn: { x: 0, z: 950, dir: [0, -1] },
-  groundSpawn: { x: -60, z: 100, dir: [1, 0] },
-  height(N) {
-    return (x, z) => {
-      let h = 8 + Math.max(0, -260 - z) * 0.22 + N.fbm(x * 0.001, z * 0.001, 4) * 140 * smooth(-250, -700, z);
-      h += smooth(720, 1200, Math.abs(x)) * (140 + N.fbm(x * 0.002, z * 0.002, 3) * 90);
-      h += 60 * bump(x, z, CHURCH.x, CHURCH.z, 230);
-      h += N.fbm(x * 0.01, z * 0.01, 2) * 4;
-      const dX = Math.max(0, Math.abs(x) - 660), dZ = Math.max(0, TOWN.z0 - z, z - TOWN.z1);
-      h = lerp(h, TOWN.y, 1 - smooth(0, 90, Math.hypot(dX, dZ)));
-      h = lerp(h, -24, smooth(coastZ(x) - 10, coastZ(x) + 90, z));
-      return h + ring(x, z) * 300;
-    };
-  },
-  color(h, ny, x, z, N) {
-    if (h < 0) return underwater(h, 0xd8c8a0, 0x2f6f88);
-    if (h < 5) return 0xe2d2a6;
-    if (inTown(x, z, 60) && Math.abs(h - TOWN.y) < 0.4 && ny > 0.995) return mix(0xcfc6b2, 0xbdb5a2, N.n2(x * 0.03, z * 0.03) * 0.5 + 0.5);
-    if (ny < 0.72) return 0x9a8e7c;
-    return mix(0x90b866, 0x7aa258, N.n2(x * 0.01, z * 0.01) * 0.5 + 0.5);
-  },
-  trees: [
-    { kind: 'round', count: 1300, ok: (h, ny, c) => h > 4 && ny > 0.82 && !inTown(c.x, c.z, 40) },
-    { kind: 'pine', count: 700, ok: (h, ny, c) => h > 120 && ny > 0.82 && !inTown(c.x, c.z, 40) },
-    { kind: 'blossom', count: 300, ok: (h, ny, c) => h > 10 && h < 150 && ny > 0.86 && !inTown(c.x, c.z, 40) },
-  ],
-  path: [
-    [0, 950, 60], [0, 600, 45], [420, 505, 55], [600, 150, 70], [50, 150, 60], [-300, 300, 50],
-    [-320, 505, 35], [-650, 200, 80], [-450, -560, 60], [0, -700, 150], [700, -400, 120], [900, 500, 90],
-  ],
-  groundPath: [[-100, 100], [500, 100], [500, 470], [-500, 470], [-500, -200], [-100, -200]],
-  thermals: [[-450, -560], [800, -500], [-900, -300], [1000, 300]],
-  build(ctx) {
-    return buildTown(ctx);
-  },
-};
-
-export const COURSES = [islands, canyon, fjord, aurora, hills, town];
-export { shade, mix };
+export const COURSES = [satoyama, kazan, kyokoku, setsurei, aurora];

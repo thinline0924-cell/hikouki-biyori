@@ -1,471 +1,72 @@
-// 音:風の音、エンジン、オルゴールのようなBGM、効果音。ぜんぶその場で作る(音のファイルは使わない)
+// 音のまとめ役:エンジン・風・スイッチ・風鈴・まわりの自然の音。ぜんぶその場で作る
+import { clamp, damp, lerp } from './util.js';
+import { Radio } from './radio.js';
 
-// コースごとの音階(五音音階)と和音の進み方
-const KEYS = {
-  islands: { root: 57, scale: [0, 2, 4, 7, 9], chords: [[0, 4, 7], [-3, 0, 4], [-7, -3, 0], [-5, -1, 2]] },
-  canyon: { root: 55, scale: [0, 2, 4, 7, 9], chords: [[0, 4, 7], [5, 9, 12], [-3, 0, 4], [-5, -1, 2]] },
-  fjord: { root: 52, scale: [0, 2, 4, 7, 9], chords: [[0, 4, 7], [-5, -1, 2], [-3, 0, 4], [-7, -3, 0]] },
-  aurora: { root: 50, scale: [0, 3, 5, 7, 10], chords: [[0, 3, 7], [-4, 0, 3], [-7, -4, 0], [-2, 2, 5]] },
-  hills: { root: 60, scale: [0, 2, 4, 7, 9], chords: [[0, 4, 7], [-7, -3, 0], [-5, -1, 2], [-3, 0, 4]] },
-};
-const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
-
-// エンジンの性格:cyl 気筒数 / stroke 4ストか2ストか / blades プロペラの羽根の数 /
-// pipe 排気管のひびく高さ(Hz) / body エンジン全体のこもり具合(Hz) / rough ばらつき
-const ENGINES = {
-  plane: { kind: 'piston', cyl: 4, stroke: 4, blades: 2, pipe: 118, body: 650, rough: 0.07, idle: 950, hi: 2650, vol: 0.13 },
-  biplane: { kind: 'piston', cyl: 7, stroke: 4, blades: 2, pipe: 82, body: 480, rough: 0.12, idle: 700, hi: 2150, vol: 0.15 },
-  seaplane: { kind: 'piston', cyl: 6, stroke: 4, blades: 3, pipe: 102, body: 600, rough: 0.07, idle: 800, hi: 2550, vol: 0.13 },
-  jet: { kind: 'jet', vol: 0.15 },
-  car: { kind: 'piston', cyl: 4, stroke: 4, blades: 0, pipe: 165, body: 850, rough: 0.05, idle: 850, red: 5800, gears: [0, 7, 13, 19, 26, 45], vol: 0.12 },
-  scooter: { kind: 'piston', cyl: 1, stroke: 2, blades: 0, pipe: 230, body: 1500, rough: 0.14, idle: 1700, red: 7800, cvt: true, vol: 0.1 },
-};
-
-// 1サンプルずつエンジン音を作るプログラム(音の専用スレッドで動く)
-// ・気筒ごとの爆発 → 排気管の共鳴 → こもった響き
-// ・プロペラ:羽根が空気を切る「ブンブン」といううなり
-// ・ジェット:ごう音 + タービンの高い音 + ファンのうなり
-const WORKLET = `
-class EngineSynth extends AudioWorkletProcessor {
-  static get parameterDescriptors() {
-    return [
-      { name: 'fire', defaultValue: 0, minValue: 0, maxValue: 4000, automationRate: 'k-rate' },
-      { name: 'pipe', defaultValue: 120, minValue: 20, maxValue: 2000, automationRate: 'k-rate' },
-      { name: 'body', defaultValue: 700, minValue: 50, maxValue: 8000, automationRate: 'k-rate' },
-      { name: 'load', defaultValue: 0.5, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-      { name: 'rough', defaultValue: 0.06, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-      { name: 'cyl', defaultValue: 4, minValue: 1, maxValue: 16, automationRate: 'k-rate' },
-      { name: 'bp', defaultValue: 0, minValue: 0, maxValue: 1000, automationRate: 'k-rate' },
-      { name: 'jet', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-      { name: 'n', defaultValue: 0, minValue: 0, maxValue: 1.2, automationRate: 'k-rate' },
-      { name: 'dop', defaultValue: 1, minValue: 0.5, maxValue: 2, automationRate: 'k-rate' },
-      { name: 'gain', defaultValue: 0, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
-    ];
+export class Audio {
+  constructor() { this.on = true; this.ready = false; this.t = 0; }
+  async start() {
+    if (this.ac) { this.ac.resume(); return; } const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; const ac = this.ac = new AC({ latencyHint: 'interactive' });
+    this.master = this.gain(0); const lim = ac.createDynamicsCompressor(); lim.threshold.value = -10; lim.ratio.value = 12; lim.knee.value = 8; lim.attack.value = 0.003; lim.release.value = 0.2; this.post = this.gain(0.85); this.master.connect(lim); lim.connect(this.post); this.post.connect(ac.destination);
+    this.noise = this.buf(4, (i, n) => Math.random() * 2 - 1); this.brown = (() => { let l = 0; return this.buf(6, () => { l = (l + (Math.random() * 2 - 1) * 0.025) / 1.012; return l * 3.2; }); })();
+    this.rev = ac.createConvolver(); const ir = ac.createBuffer(2, ac.sampleRate * 2.8, ac.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let l = 0; for (let i = 0; i < d.length; i++) { const t = i / ac.sampleRate; l += (0.55 * Math.exp(-t * 1.2) + 0.06) * ((Math.random() * 2 - 1) - l); d[i] = l * Math.exp(-t * 2.3) * (t < 0.012 ? t / 0.012 : 1); } } this.rev.buffer = ir; const rg = this.gain(0.42); this.rev.connect(rg); rg.connect(this.master);
+    this.fx = this.gain(0.9); this.fx.connect(this.master); this.cab = this.filt('lowpass', 1800, 0.5); this.cab.connect(this.master); // cab:操縦席の外の音は、こもって聞こえる
+    this.radio = new Radio(ac, this.master, this.noise); this.amb = this.gain(0); this.amb.connect(this.cab);
+    // 風・車輪・水・バーナー(ノイズをフィルターで色づけ)
+    this.wind = this.loop(this.brown, 'lowpass', 500, 0.5, this.cab); this.hiss = this.loop(this.noise, 'bandpass', 1400, 0.6, this.cab); this.whis = this.loop(this.noise, 'bandpass', 900, 14, this.cab); this.roll = this.loop(this.brown, 'lowpass', 190, 0.8, this.master); this.wat = this.loop(this.noise, 'lowpass', 1100, 0.4, this.cab); this.fire = this.loop(this.noise, 'lowpass', 720, 0.6, this.master); this.fire2 = this.loop(this.brown, 'lowpass', 240, 0.8, this.master); this.buff = this.loop(this.brown, 'bandpass', 60, 1.2, this.master);
+    this.sea = this.loop(this.noise, 'lowpass', 600, 0.3, this.amb); this.fall = this.loop(this.brown, 'lowpass', 1500, 0.4, this.cab); this.mot = this.tone('sawtooth', 150, 'lowpass', 700, this.master); this.mot2 = this.tone('sawtooth', 90, 'lowpass', 420, this.master); this.horn = this.tone('sawtooth', 455, 'bandpass', 1500, this.master, 1.4); this.vib = this.tone('sine', 600, 'lowpass', 3000, this.master); this.gyro = this.tone('triangle', 400, 'bandpass', 1900, this.master, 3);
+    try { await ac.audioWorklet.addModule(new URL('./engine-worklet.js', import.meta.url)); this.wk = true; } catch (e) { console.warn('エンジン音の準備に失敗しました', e); } this.ready = true; if (this.spec) this.setCraft(this.spec); this.setOn(this.on);
   }
-  constructor() {
-    super();
-    this.ph = 0; this.k = 0; this.jit = 0; this.amp = 0; this.pt = 1;
-    this.r1 = 0; this.r2 = 0; this.lp1 = 0; this.lp2 = 0;
-    this.bpPh = 0; this.svL = 0; this.svB = 0;
-    this.jl = 0; this.jl2 = 0; this.wp = 0; this.wp2 = 0; this.fan = 0; this.g = 0; this.hp = 0;
-    this.cylAmp = new Float32Array(16);
-    for (let i = 0; i < 16; i++) this.cylAmp[i] = 0.82 + Math.random() * 0.36;
+  gain(v) { const g = this.ac.createGain(); g.gain.value = v; return g; }
+  filt(t, f, q) { const b = this.ac.createBiquadFilter(); b.type = t; b.frequency.value = f; b.Q.value = q; return b; }
+  buf(sec, f) { const sr = this.ac.sampleRate, b = this.ac.createBuffer(1, sec * sr | 0, sr), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = f(i / sr, i); return b; }
+  loop(b, t, f, q, dest) { const s = this.ac.createBufferSource(); s.buffer = b; s.loop = true; const fl = this.filt(t, f, q), g = this.gain(0); s.connect(fl); fl.connect(g); g.connect(dest); s.start(0, Math.random() * 2); return { g: g.gain, f: fl.frequency }; }
+  tone(w, fr, t, f, dest, q = 0.7) { const o = this.ac.createOscillator(), fl = this.filt(t, f, q), g = this.gain(0); o.type = w; o.frequency.value = fr; o.connect(fl); fl.connect(g); g.connect(dest); o.start(); return { g: g.gain, o: o.frequency, f: fl.frequency }; }
+  set(p, v, k = 0.06) { p.setTargetAtTime(v, this.ac.currentTime, k); }
+  setOn(v) { this.on = v; if (this.ac) this.set(this.master.gain, v ? 0.95 : 0, 0.1); }
+  setCraft(spec) {
+    this.spec = spec; if (!this.wk) return; for (const e of this.eng || []) { e.disconnect(); } this.eng = []; const E = spec.eng; if (!E) return;
+    for (let i = 0; i < E.n; i++) { const n = new AudioWorkletNode(this.ac, 'engine-synth', { outputChannelCount: [1], processorOptions: { cyl: E.cyl, blades: E.blades, pipe: (E.pipe || 100) * (1 + i * 0.013), body: E.body, jet: !!E.jet } }); const p = this.ac.createStereoPanner ? this.ac.createStereoPanner() : this.gain(1); if (p.pan) p.pan.value = E.n > 1 ? (i ? 0.35 : -0.35) : 0; n.connect(p); p.connect(this.cab); this.eng.push(n); }
   }
-  process(inputs, outputs, P) {
-    const out = outputs[0][0];
-    if (!out) return true;
-    const sr = sampleRate, n = out.length;
-    const fire = P.fire[0], pipe = P.pipe[0], body = P.body[0], load = P.load[0], rough = P.rough[0];
-    const cyl = Math.max(1, Math.round(P.cyl[0])), bp = P.bp[0], jet = P.jet[0], N = P.n[0], dop = P.dop[0], gainT = P.gain[0];
-    const fb = Math.min(0.95, 2 * Math.sin(Math.PI * Math.min(body * (0.7 + load * 0.9), sr / 6) / sr));
-    const rr = 0.985, w = 2 * Math.PI * pipe / sr, c1 = 2 * rr * Math.cos(w), c2 = rr * rr, b0 = (1 - rr) * 2 * Math.sin(w);
-    const fBlade = 2 * Math.sin(Math.PI * 850 / sr);
-    const tau = 0.0022 + (1 - load) * 0.0022;
-    for (let i = 0; i < n; i++) {
-      this.g += (gainT - this.g) * 0.002;
-      const noise = Math.random() * 2 - 1;
-      let s = 0;
-      if (jet < 0.5) {
-        if (fire > 1) {
-          this.ph += fire * (1 + this.jit) / sr;
-          if (this.ph >= 1) {
-            this.ph -= 1;
-            this.k = (this.k + 1) % cyl;
-            this.jit = (Math.random() - 0.5) * rough;
-            this.amp = (0.45 + 0.55 * load) * this.cylAmp[this.k] * (1 + (Math.random() - 0.5) * rough * 2);
-            this.pt = 0;
-          }
-        }
-        // 爆発のパルス(すぐ立ち上がって、すっと消える)
-        const e = this.amp * Math.exp(-this.pt / tau);
-        this.pt += 1 / sr;
-        const exc = e * (0.7 + noise * (0.3 + 0.4 * load));
-        // 排気管の共鳴
-        const y = exc * b0 * 2.5 + c1 * this.r1 - c2 * this.r2;
-        this.r2 = this.r1; this.r1 = y;
-        s = y * 0.9 + exc * 0.35;
-        // エンジン全体のこもり
-        this.lp1 += fb * (s - this.lp1);
-        this.lp2 += fb * (this.lp1 - this.lp2);
-        s = this.lp2 * 1.4;
-        // プロペラ
-        if (bp > 0) {
-          this.bpPh += bp / sr;
-          if (this.bpPh >= 1) this.bpPh -= 1;
-          const m = 0.5 + 0.5 * Math.cos(2 * Math.PI * this.bpPh);
-          const m3 = m * m * m;
-          const hpv = noise - this.svL - 0.8 * this.svB;
-          this.svB += fBlade * hpv;
-          this.svL += fBlade * this.svB;
-          s += this.svB * m3 * (0.18 + 0.4 * load) + Math.sin(2 * Math.PI * this.bpPh) * 0.12 * (0.3 + load);
-        }
-      } else {
-        // ジェット
-        const fr = 2 * Math.sin(Math.PI * Math.min(350 + N * 1500, sr / 6) / sr);
-        this.jl += fr * (noise - this.jl);
-        this.jl2 += 0.003 * (noise - this.jl2);
-        const fw = (1700 + N * 2700) * dop;
-        this.wp += fw / sr; this.wp2 += fw * 1.504 / sr; this.fan += (80 + N * 170) * dop / sr;
-        if (this.wp >= 1) this.wp -= 1;
-        if (this.wp2 >= 1) this.wp2 -= 1;
-        if (this.fan >= 1) this.fan -= 1;
-        const whine = Math.sin(2 * Math.PI * this.wp) * 0.06 + Math.sin(2 * Math.PI * this.wp2) * 0.025;
-        const buzz = (this.fan * 2 - 1) * 0.05 * N;
-        s = this.jl * (0.6 + N * 0.7) + this.jl2 * 5 * (0.4 + N * 0.6) + whine * (0.4 + N) + buzz;
-      }
-      // 直流分をのぞいて、やわらかく頭打ち
-      this.hp += 0.001 * (s - this.hp);
-      out[i] = Math.tanh((s - this.hp) * 1.5) * this.g;
-    }
-    for (let c = 1; c < outputs[0].length; c++) outputs[0][c].set(out);
-    return true;
+  // ---------- 毎コマ:機体の状態から音をきめる ----------
+  frame(S, dt, v) { // v:{inside, dist, dop, wet(まわりの環境), paused}
+    if (!this.ready) return; this.t += dt; const s = this.set.bind(this), sp = S.spec, ins = v.inside && !sp.open && !sp.balloon ? (S.sw.canopy ? 0.45 : 1) : 0, far = v.inside ? 1 : clamp(28 / (v.dist + 12), 0.05, 1.1), mute = v.paused ? 0 : 1;
+    s(this.cab.frequency, v.inside ? lerp(7500, 1500, ins) : lerp(1600, 12000, clamp(40 / (v.dist + 5))), 0.12);
+    (this.eng || []).forEach((n, i) => { const e = S.en[i], p = (k, x, q = 0.05) => n.parameters.get(k).setTargetAtTime(x, this.ac.currentTime, q); p('rpm', e.rpm); p('load', clamp(e.pf)); p('rough', e.rough); p('run', e.run ? 1 : 0, 0.01); p('crank', e.crank ? 1 : 0, 0.01); p('n1', e.n1); p('ext', v.inside ? 0 : 1); p('dop', v.dop); p('gain', mute * far * (sp.eng.jet ? 0.62 : 0.78) / Math.sqrt(sp.eng.n) * (v.inside ? 0.8 : 1), 0.08); });
+    const V = S.V || 0, q = clamp(V / (sp.vref * 1.5), 0, 1.6), open = v.inside && !ins ? 1 : 0; s(this.wind.g, mute * far * (sp.balloon ? 0.05 + Math.abs(S.vs) * 0.02 : q * q * 0.62 + open * q * 0.2)); s(this.wind.f, 260 + q * 1100); s(this.hiss.g, mute * far * (q * q * 0.055 * (1 + open + Math.abs(S.beta) * 5) + S.spoil * q * 0.12 + S.flap * q * 0.05 + (sp.retract ? S.gear * q * 0.08 : 0))); s(this.hiss.f, 800 + q * 1500);
+    s(this.whis.g, mute * (sp.glider ? clamp(q - 0.25) * 0.24 : open * q * 0.05) * far); s(this.whis.f, 420 + V * 17); s(this.roll.g, mute * (S.onG && !S.onW && !sp.balloon ? clamp(V / 22) * 0.95 : 0), 0.04); s(this.roll.f, 90 + V * 5); s(this.wat.g, mute * (S.onW ? clamp(V / 16) * 0.3 + 0.02 : 0)); s(this.wat.f, 350 + V * 60); s(this.buff.g, mute * (S.stall > 0 ? S.stall * 0.7 : 0) + mute * S.spoil * q * 0.25);
+    const b = S.burn || 0; s(this.fire.g, mute * b * 0.27 * (v.inside ? 1 : far), 0.03); s(this.fire2.g, mute * (b * 0.55 + (S.pilotLit && sp.balloon ? 0.02 : 0)) * (v.inside ? 1 : far), 0.04);
+    s(this.mot.g, mute * (S.flapMov ? 0.05 : 0), 0.03); s(this.mot2.g, mute * (S.gearMov ? 0.11 : 0), 0.04); s(this.mot2.o, 85 + (S.gear || 0) * 26); const warn = (S.stall > 0.02 && !sp.glider && !sp.open && S.bus ? 1 : 0) || (sp.retract && !S.gear && S.bus && !S.onG && S.agl < 130 && S.ias < sp.vs * 1.45 && S.vs < 0 ? (this.t % 0.7 < 0.35 ? 0.8 : 0) : 0); s(this.horn.g, mute * warn * 0.1, 0.02); s(this.horn.o, 440 + S.stall * 60);
+    s(this.gyro.g, mute * (v.inside && S.vac > 0.05 ? S.gyro * 0.0035 : 0)); s(this.gyro.o, 180 + S.gyro * 620);
+    if (sp.glider) { const n = clamp(S.netto || 0, -4, 5), up = n > 0.25; s(this.vib.g, mute * (v.inside && S.bus && !S.onG ? (up ? ((this.t * (1.6 + n)) % 1 < 0.5 ? 0.035 : 0) : n < -1.8 ? 0.014 : 0) : 0), 0.012); s(this.vib.o, 520 + n * 130, 0.05); } else s(this.vib.g, 0);
+    const a = v.wet; s(this.amb.gain, mute * (v.inside && !open ? 0.5 : 1)); s(this.sea.g, a.sea * (0.06 + 0.05 * Math.sin(this.t * 0.55) + 0.025 * Math.sin(this.t * 0.23))); s(this.fall.g, mute * a.fall * 0.9);
+    if (mute && a.bird > 0 && Math.random() < dt * a.bird * 0.8) this.bird(); if (mute && a.cicada > 0 && Math.random() < dt * 0.35 * a.cicada) this.cicada(a.cicada); if (mute && a.cricket > 0 && Math.random() < dt * 0.9 * a.cricket) this.cricket(); if (mute && a.train > 0 && Math.random() < dt * 0.06) this.whistle(a.train);
+    if (mute && this.fly && S.w && !S.onG && Math.abs(S.nzA - (this.nz0 ?? S.nzA)) > 0.5 && this.t - (this.ck || 0) > 0.5) { this.ck = this.t; this.creak(); } this.nz0 = S.nzA; this.radio.update(!v.paused && v.radio, S.sw.freq, S.sw.vol * (v.inside ? 0.62 : 0.5), false);
   }
-}
-registerProcessor('engine-synth', EngineSynth);
-`;
-
-export class Sound {
-  constructor() {
-    this.ctx = null;
-    this.musicOn = true;
-    this.sfxOn = true;
-    this.key = KEYS.islands;
-    this.playing = false;
+  menu() { if (this.ready) { this.radio.update(true, 0.08, 0.55, true); for (const k of ['wind', 'hiss', 'whis', 'roll', 'wat', 'fire', 'fire2', 'mot', 'mot2', 'horn', 'vib', 'gyro', 'buff', 'fall', 'sea']) this.set(this[k].g, 0); for (const n of this.eng || []) n.parameters.get('gain').setTargetAtTime(0, this.ac.currentTime, 0.1); } }
+  // ---------- 単発の音 ----------
+  shot(b, { v = 1, rate = 1, t = 0, f, type = 'lowpass', q = 0.7, dest = this.fx, wet = 0, pan = 0 } = {}) { if (!this.ready) return; const s = this.ac.createBufferSource(), g = this.gain(v); s.buffer = b; s.playbackRate.value = rate; let o = s; if (f) { const fl = this.filt(type, f, q); o.connect(fl); o = fl; } o.connect(g); let e = g; if (pan && this.ac.createStereoPanner) { const p = this.ac.createStereoPanner(); p.pan.value = pan; g.connect(p); e = p; } e.connect(dest); if (wet) { const w = this.gain(wet); e.connect(w); w.connect(this.rev); } s.start(this.ac.currentTime + t); }
+  get(k, f) { this.c = this.c || {}; return (this.c[k] ||= f()); }
+  modal(k, L, parts, nz = 0, nd = 200) { return this.get(k, () => this.buf(L, (t) => { let s = 0; for (const [f, a, d] of parts) s += Math.sin(6.2832 * f * t) * a * Math.exp(-t * d); return s + (Math.random() * 2 - 1) * nz * Math.exp(-t * nd); })); }
+  click(kind = 'tog', up = 1) { // スイッチの種類ごとの手ざわり
+    if (!this.ready) return; const R = 0.95 + Math.random() * 0.1;
+    if (kind === 'tog') { this.shot(this.modal('t1', 0.09, [[2900, 0.35, 95], [1650, 0.4, 70], [420, 0.5, 60]], 0.8, 260), { v: 0.42, rate: R * (up ? 1.06 : 0.9) }); this.shot(this.modal('t2', 0.05, [[4100, 0.2, 160], [900, 0.3, 110]], 0.5, 420), { v: 0.25, rate: R, t: 0.028 }); }
+    else if (kind === 'rot') this.shot(this.modal('r1', 0.08, [[1300, 0.5, 80], [2450, 0.3, 120], [260, 0.6, 55]], 0.6, 300), { v: 0.42, rate: R }); else if (kind === 'tick') this.shot(this.modal('k1', 0.03, [[3300, 0.3, 260]], 0.5, 500), { v: 0.1, rate: R });
+    else if (kind === 'btn') this.shot(this.modal('b1', 0.08, [[700, 0.6, 70], [1900, 0.22, 130]], 0.4, 300), { v: 0.4, rate: up ? R : R * 0.82 }); else if (kind === 'lever') this.shot(this.modal('l1', 0.14, [[210, 0.7, 34], [930, 0.35, 60], [2200, 0.16, 90]], 0.5, 150), { v: 0.5, rate: R }); else if (kind === 'big') { this.shot(this.modal('g1', 0.3, [[118, 0.9, 16], [510, 0.4, 30], [1370, 0.25, 40]], 0.6, 90), { v: 0.6, rate: R }); }
+    else if (kind === 'pump') { this.shot(this.noise, { v: 0.0 }); this.shot(this.get('pu', () => this.buf(0.32, (t) => (Math.random() * 2 - 1) * Math.sin(Math.min(1, t / 0.32) * Math.PI) * 0.35 + Math.sin(6.28 * 160 * t) * 0.2 * Math.exp(-t * 20))), { v: 0.4, f: 1500, rate: R }); this.click('btn'); }
   }
-
-  init() {
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
-      return;
-    }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    const ctx = (this.ctx = new AC());
-    const comp = ctx.createDynamicsCompressor();
-    comp.connect(ctx.destination);
-    this.master = ctx.createGain();
-    this.master.gain.value = 0.9;
-    this.master.connect(comp);
-    this.sfx = ctx.createGain();
-    this.sfx.gain.value = this.sfxOn ? 1 : 0;
-    this.sfx.connect(this.master);
-    this.music = ctx.createGain();
-    this.music.gain.value = this.musicOn ? 0.55 : 0;
-    this.music.connect(this.master);
-
-    // ひびき(リバーブ)
-    this.verb = ctx.createConvolver();
-    const len = ctx.sampleRate * 3.2;
-    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
-    for (let c = 0; c < 2; c++) {
-      const d = ir.getChannelData(c);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
-    }
-    this.verb.buffer = ir;
-    const wet = ctx.createGain();
-    wet.gain.value = 0.45;
-    this.verb.connect(wet);
-    wet.connect(this.master);
-
-    // 雑音のもと
-    const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-    const nd = nb.getChannelData(0);
-    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    this.noiseBuf = nb;
-
-    // 風
-    const wind = ctx.createBufferSource();
-    wind.buffer = nb;
-    wind.loop = true;
-    this.windF = ctx.createBiquadFilter();
-    this.windF.type = 'bandpass';
-    this.windF.Q.value = 0.6;
-    this.windF.frequency.value = 400;
-    this.windG = ctx.createGain();
-    this.windG.gain.value = 0;
-    wind.connect(this.windF).connect(this.windG).connect(this.sfx);
-    wind.start();
-
-    // エンジン(AudioWorklet で1サンプルずつ作る。使えないブラウザでは簡単な音にする)
-    this.engBus = ctx.createGain();
-    this.engBus.gain.value = 1;
-    this.engBus.connect(this.sfx);
-    this.setupEngine();
-    // バーナー
-    const bur = ctx.createBufferSource();
-    bur.buffer = nb;
-    bur.loop = true;
-    const burF = ctx.createBiquadFilter();
-    burF.type = 'lowpass';
-    burF.frequency.value = 700;
-    this.burG = ctx.createGain();
-    this.burG.gain.value = 0;
-    bur.connect(burF).connect(this.burG).connect(this.sfx);
-    bur.start();
-
-    this.nextBeat = ctx.currentTime + 0.3;
-    this.beat = 0;
-    setInterval(() => this.schedule(), 120);
-  }
-
-  setKey(courseId) {
-    this.key = KEYS[courseId] || KEYS.islands;
-  }
-  setMusic(on) {
-    this.musicOn = on;
-    if (this.music) this.music.gain.setTargetAtTime(on ? 0.55 : 0, this.ctx.currentTime, 0.3);
-  }
-  setSfx(on) {
-    this.sfxOn = on;
-    if (this.sfx) this.sfx.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, 0.1);
-  }
-
-  async setupEngine() {
-    const ctx = this.ctx;
-    try {
-      if (!ctx.audioWorklet) throw new Error('no worklet');
-      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-      await ctx.audioWorklet.addModule(url);
-      this.eng = new AudioWorkletNode(ctx, 'engine-synth', { numberOfInputs: 0, outputChannelCount: [1] });
-      this.eng.connect(this.engBus);
-      this.engP = (name) => this.eng.parameters.get(name);
-    } catch (e) {
-      // 予備:ノコギリ波の簡単なエンジン音
-      const f = ctx.createBiquadFilter();
-      f.type = 'lowpass';
-      f.frequency.value = 500;
-      const g = ctx.createGain();
-      g.gain.value = 0;
-      const o = ctx.createOscillator();
-      o.type = 'sawtooth';
-      o.connect(f).connect(g).connect(this.engBus);
-      o.start();
-      this.fallback = { o, f, g };
-    }
-  }
-
-  // エンジンの回転数などを計算して音に送る(毎フレーム)
-  // id: 機体のID、throttle: 0〜1、speed: m/秒、dist: カメラまでの距離、dop: ドップラーの倍率
-  flight({ id = 'none', speed = 0, throttle = 0, burner = false, cloud = 0, active = true, dist = 10, dop = 1, onWater = false }) {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    const k = active ? 1 : 0;
-    this.windF.frequency.setTargetAtTime(250 + speed * 9 + cloud * 300, t, 0.2);
-    const groundish = id === 'car' || id === 'scooter';
-    this.windG.gain.setTargetAtTime(k * (0.015 + Math.min(speed, 130) * (groundish ? 0.0006 : 0.0011) + cloud * 0.05), t, 0.3);
-    this.burG.gain.setTargetAtTime(k * (burner ? 0.16 : 0), t, 0.06);
-
-    const E = ENGINES[id];
-    const att = 1 / (1 + Math.max(0, dist - 12) / 40);
-    let fire = 0, bp = 0, load = throttle, jet = 0, n = 0, rpm = 0, vol = 0;
-    if (E && E.kind === 'piston') {
-      if (E.gears) {
-        // 車:ギアが上がるたびに回転数が下がる
-        const G = E.gears;
-        let g = 0;
-        while (g < G.length - 2 && Math.abs(speed) > G[g + 1]) g++;
-        const f = (Math.abs(speed) - G[g]) / (G[g + 1] - G[g]);
-        rpm = g === 0 ? E.idle + f * 3200 + throttle * 700 : 1700 + f * 3600 + throttle * 300;
-      } else if (E.cvt) {
-        // 原付:アクセルを開けると回転数が先に上がる
-        rpm = throttle > 0.1 ? 4600 + 2900 * Math.min(Math.abs(speed) / 17, 1) : E.idle + Math.abs(speed) * 120;
-      } else {
-        const th = onWater ? throttle * 0.7 : throttle;
-        rpm = E.idle + (E.hi - E.idle) * Math.pow(Math.min(th, 1), 0.8) + Math.max(0, speed - 40) * 2;
-      }
-      rpm = Math.min(rpm, E.red || E.hi * 1.08);
-      fire = (rpm / 60) * E.cyl / (E.stroke === 4 ? 2 : 1);
-      bp = (rpm / 60) * E.blades;
-      vol = E.vol * (0.75 + throttle * 0.35);
-    } else if (E && E.kind === 'jet') {
-      jet = 1;
-      n = 0.55 + 0.45 * throttle;
-      vol = E.vol * (0.7 + throttle * 0.4);
-    }
-    this.rpm = rpm;
-    const gain = k * vol * att;
-    if (this.eng) {
-      const P = this.engP;
-      const set = (name, v, tc = 0.08) => P(name).setTargetAtTime(v, t, tc);
-      set('fire', fire * dop, 0.06);
-      set('bp', bp * dop, 0.06);
-      set('load', load, 0.1);
-      set('n', n, 0.6);
-      set('dop', dop, 0.1);
-      P('jet').setValueAtTime(jet, t);
-      if (E && E.kind === 'piston') {
-        P('cyl').setValueAtTime(E.cyl, t);
-        set('pipe', E.pipe * dop, 0.1);
-        set('body', E.body, 0.1);
-        set('rough', E.rough, 0.1);
-      }
-      set('gain', gain, 0.12);
-    } else if (this.fallback) {
-      const F = this.fallback;
-      F.o.frequency.setTargetAtTime(Math.max(fire, jet ? 120 : 30), t, 0.1);
-      F.f.frequency.setTargetAtTime(400 + throttle * 700, t, 0.2);
-      F.g.gain.setTargetAtTime(gain * 0.3, t, 0.15);
-    }
-  }
-
-  // クラクション
-  horn(id) {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    const fs = id === 'scooter' ? [560, 700] : [392, 494];
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.07, t + 0.02);
-    g.gain.setValueAtTime(0.07, t + 0.32);
-    g.gain.linearRampToValueAtTime(0, t + 0.4);
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 2200;
-    for (const f of fs) {
-      const o = this.ctx.createOscillator();
-      o.type = 'square';
-      o.frequency.value = f;
-      o.connect(lp);
-      o.start(t);
-      o.stop(t + 0.45);
-    }
-    lp.connect(g).connect(this.sfx);
-  }
-
-  // ---- BGM(オルゴールのような、ゆっくりした音楽) ----
-  schedule() {
-    if (!this.ctx || !this.playing) return;
-    const spb = 60 / 66 / 2; // 8分音符の長さ
-    while (this.nextBeat < this.ctx.currentTime + 0.5) {
-      const b = this.beat, t = this.nextBeat;
-      const K = this.key;
-      const bar = Math.floor(b / 8);
-      const chord = K.chords[Math.floor(bar / 2) % K.chords.length];
-      if (b % 16 === 0) {
-        chord.forEach((n) => this.pad(mtof(K.root - 12 + n), t, spb * 16));
-        this.bass(mtof(K.root - 24 + chord[0]), t, spb * 8);
-      }
-      if (b % 16 === 8) this.bass(mtof(K.root - 24 + chord[0] + (chord[0] < -4 ? 12 : 0)), t, spb * 8);
-      // メロディ:和音の音を多めに、ときどき休む
-      if (Math.random() < (b % 2 === 0 ? 0.5 : 0.22)) {
-        let n;
-        if (Math.random() < 0.55) n = chord[Math.floor(Math.random() * 3)] + 12;
-        else n = K.scale[Math.floor(Math.random() * 5)] + (Math.random() < 0.5 ? 12 : 0);
-        this.musicBox(mtof(K.root + n), t, 0.09);
-      }
-      this.beat++;
-      this.nextBeat += spb;
-    }
-  }
-
-  musicBox(f, t, vol = 0.1, bus = null) {
-    const ctx = this.ctx;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0008, t + 2.2);
-    const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.value = f;
-    const o2 = ctx.createOscillator();
-    o2.type = 'sine';
-    o2.frequency.value = f * 3.01;
-    const g2 = ctx.createGain();
-    g2.gain.setValueAtTime(0.25, t);
-    g2.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
-    o.connect(g);
-    o2.connect(g2).connect(g);
-    g.connect(bus || this.music);
-    g.connect(this.verb);
-    o.start(t); o2.start(t);
-    o.stop(t + 2.4); o2.stop(t + 2.4);
-  }
-  pad(f, t, dur) {
-    const ctx = this.ctx;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.025, t + 1.5);
-    g.gain.setValueAtTime(0.025, t + dur - 1.5);
-    g.gain.linearRampToValueAtTime(0, t + dur + 0.5);
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 900;
-    for (const d of [-4, 4]) {
-      const o = ctx.createOscillator();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      o.detune.value = d;
-      o.connect(lp);
-      o.start(t);
-      o.stop(t + dur + 0.6);
-    }
-    lp.connect(g);
-    g.connect(this.music);
-    g.connect(this.verb);
-  }
-  bass(f, t, dur) {
-    const ctx = this.ctx;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.05, t + 0.05);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.value = f;
-    o.connect(g).connect(this.music);
-    o.start(t);
-    o.stop(t + dur + 0.1);
-  }
-
-  // ---- 効果音 ----
-  chime(step) {
-    if (!this.ctx) return;
-    const K = this.key;
-    const s = step % 15;
-    const n = K.scale[s % 5] + 12 * Math.floor(s / 5);
-    this.musicBox(mtof(K.root + 12 + n), this.ctx.currentTime, 0.14, this.sfx);
-  }
-  jingle() {
-    if (!this.ctx) return;
-    const K = this.key, t = this.ctx.currentTime;
-    [0, 4, 7, 12, 16].forEach((n, i) => this.musicBox(mtof(K.root + 12 + n), t + i * 0.12, 0.12, this.sfx));
-  }
-  sparkle() {
-    if (!this.ctx) return;
-    const K = this.key, t = this.ctx.currentTime;
-    [12, 16, 19, 24].forEach((n, i) => this.musicBox(mtof(K.root + 12 + n), t + i * 0.07, 0.08, this.sfx));
-  }
-  noise(dur, freq, vol, type = 'lowpass') {
-    if (!this.ctx) return;
-    const ctx = this.ctx, t = ctx.currentTime;
-    const s = ctx.createBufferSource();
-    s.buffer = this.noiseBuf;
-    const f = ctx.createBiquadFilter();
-    f.type = type;
-    f.frequency.value = freq;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    s.connect(f).connect(g).connect(this.sfx);
-    s.start(t, Math.random());
-    s.stop(t + dur + 0.05);
-  }
-  shutter() {
-    this.noise(0.06, 3000, 0.25, 'highpass');
-    setTimeout(() => this.noise(0.08, 2200, 0.18, 'highpass'), 90);
-  }
-  splash() { this.noise(0.9, 1200, 0.25); }
-  bump() { this.noise(0.4, 300, 0.3); }
-  click() {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    const o = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    o.frequency.value = 1200;
-    g.gain.setValueAtTime(0.06, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
-    o.connect(g).connect(this.sfx);
-    o.start(t);
-    o.stop(t + 0.1);
-  }
+  ui(k = 1) { this.shot(this.modal('ui', 0.16, [[880, 0.4, 26], [1760, 0.12, 40]], 0.08, 200), { v: 0.2, rate: k }); }
+  chime(i, combo) { const sc = [0, 2, 4, 7, 9], n = i % 15, m = 72 + sc[n % 5] + 12 * Math.floor(n / 5), f = 440 * 2 ** ((m - 69) / 12) / 880; const b = this.modal('furin', 3.6, [[880, 0.5, 1.5], [2389, 0.26, 2.7], [4480, 0.12, 4.6], [883.5, 0.3, 1.4], [6900, 0.05, 9]], 0.25, 320); this.shot(b, { v: 0.4, rate: f, wet: 0.5 }); this.shot(b, { v: 0.11, rate: f * 1.5, t: 0.11, wet: 0.4, pan: 0.4 }); if (combo > 4) this.shot(b, { v: 0.09, rate: f * 0.5, t: 0.05, wet: 0.5, pan: -0.4 }); }
+  stamp() { this.shot(this.modal('st', 0.4, [[92, 1, 18], [230, 0.4, 30]], 0.5, 70), { v: 0.75 }); [0, 4, 7, 12, 16].forEach((q, i) => this.shot(this.radio.band.note('box', 72 + q), { v: 0.3, t: 0.16 + i * 0.085, wet: 0.3 })); }
+  jingle(a = [0, 4, 7, 12]) { a.forEach((q, i) => this.shot(this.radio?.band.note('box', 67 + q), { v: 0.32, t: i * 0.13, wet: 0.35 })); }
+  shutter() { this.click('tog'); this.shot(this.get('sh', () => this.buf(0.16, (t) => (Math.random() * 2 - 1) * (Math.exp(-t * 90) + (t > 0.07 ? Math.exp(-(t - 0.07) * 80) : 0)))), { v: 0.4, f: 3200, type: 'bandpass' }); }
+  cough() { this.shot(this.get('co', () => this.buf(0.35, (t) => Math.tanh(Math.sin(6.28 * (70 * t + 3 * Math.exp(-t * 30))) * 2 + (Math.random() * 2 - 1) * 1.4) * Math.exp(-t * 15))), { v: 0.6, f: 750, rate: 0.8 + Math.random() * 0.5, wet: 0.15 }); }
+  thump(k) { this.shot(this.modal('th', 0.5, [[52, 1, 11], [97, 0.5, 17], [310, 0.2, 40]], 0.5, 60), { v: clamp(0.25 + k * 0.28, 0, 1) }); }
+  tire() { this.shot(this.get('ti', () => this.buf(0.3, (t) => (Math.sin(6.28 * (880 - 700 * t) * t) * 0.35 + (Math.random() * 2 - 1) * 0.6) * Math.sin(Math.min(1, t / 0.3) * Math.PI) ** 0.6)), { v: 0.24, f: 1500, type: 'bandpass', rate: 0.9 + Math.random() * 0.25 }); }
+  splash(k = 1) { this.shot(this.get('sp', () => this.buf(1.3, (t) => (Math.random() * 2 - 1) * Math.min(1, t * 50) * Math.exp(-t * 3.6))), { v: clamp(0.3 * k, 0.1, 0.7), f: 1700, wet: 0.1 }); this.thump(k * 0.6); }
+  creak() { this.shot(this.get('cr', () => this.buf(0.2, (t) => Math.sin(6.28 * (330 + 90 * Math.sin(t * 60)) * t) * Math.sin(t / 0.2 * Math.PI) * (Math.random() * 0.5 + 0.5))), { v: 0.035, rate: 0.6 + Math.random() * 0.7 }); }
+  release() { this.click('big'); this.shot(this.modal('re', 0.7, [[340, 0.5, 9], [517, 0.3, 11]], 0.3, 100), { v: 0.3 }); }
+  bird() { const a = this.ac, t0 = a.currentTime, n = 2 + (Math.random() * 4 | 0), f = 2400 + Math.random() * 2200, p = Math.random() * 1.6 - 0.8, g0 = this.gain(1), pn = a.createStereoPanner?.(); if (pn) { pn.pan.value = p; g0.connect(pn); pn.connect(this.amb); } else g0.connect(this.amb); for (let i = 0; i < n; i++) { const o = a.createOscillator(), g = this.gain(0), t = t0 + i * (0.11 + Math.random() * 0.05); o.frequency.setValueAtTime(f * (0.9 + Math.random() * 0.2), t); o.frequency.exponentialRampToValueAtTime(f * (0.8 + Math.random() * 0.6), t + 0.07); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.035, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0004, t + 0.09); o.connect(g); g.connect(g0); o.start(t); o.stop(t + 0.1); } }
+  cicada(k) { const b = this.get('ci', () => this.buf(5, (t) => { const c = t * 2.1, u = c % 1, kana = 0.5 + 0.5 * Math.sin(6.28 * 21 * t); return Math.sin(6.28 * (3900 - t * 45) * t) * kana * Math.sin(Math.min(1, t / 5) * Math.PI) ** 0.7 * (0.55 + 0.45 * Math.sin(u * 3.14)); })); this.shot(b, { v: 0.028 * k, rate: 0.93 + Math.random() * 0.12, dest: this.amb, pan: Math.random() * 1.6 - 0.8, wet: 0.35 }); }
+  cricket() { const b = this.get('ck', () => this.buf(0.7, (t) => Math.sin(6.28 * 4300 * t) * (Math.sin(6.28 * 24 * t) > 0 ? 1 : 0) * Math.sin(t / 0.7 * Math.PI))); this.shot(b, { v: 0.022, rate: 0.95 + Math.random() * 0.12, dest: this.amb, pan: Math.random() * 1.6 - 0.8 }); }
+  whistle(k) { this.shot(this.get('wh', () => this.buf(1.8, (t) => { let s = 0; for (const f of [466, 587, 698]) s += Math.sin(6.28 * f * t) + 0.3 * Math.sin(12.56 * f * t); return (s * 0.2 + (Math.random() * 2 - 1) * 0.07) * Math.min(1, t * 9) * Math.min(1, (1.8 - t) * 5); })), { v: 0.14 * k, dest: this.amb, wet: 0.7 * k }); }
 }

@@ -1,504 +1,246 @@
-// 一人称視点の操縦席:計器盤・窓わく・翼・プロペラ・ハンドルなど
-// 景色とは別の小さな「操縦席の世界」を作り、景色の上に重ねて描く(地面にめりこまない)
-// 座標は「のりもの」基準:目の位置が原点、前が +z、上が +y、左が +x
+// 操縦席:さわれるスイッチ・レバーと、動く計器。すべて3Dの部品
 import * as THREE from 'three';
-import { part, merge, G, lowpolyMat } from './util.js';
-import { COL } from './models.js';
+import { Kit, MAT, mat } from './render.js';
+import { clamp, damp, lerp, pw, DEG } from './util.js';
+const PI = Math.PI, V3 = THREE.Vector3;
+const FONT = '"Zen Maru Gothic","Hiragino Maru Gothic ProN","Yu Gothic",sans-serif', NUM = '"Barlow Condensed","Arial Narrow",sans-serif';
 
-const PI = Math.PI;
-const dark = 0x2f3346, panel = 0x3d4256, grip = 0x2a2a2a;
-
-// 目の位置(機体の模型の中での座標)
-// 前を見るときの、目線の下がり具合(計器やハンドルが見えるように)
-export const LOOK_DOWN = { plane: 0.1, biplane: 0.06, glider: 0.1, seaplane: 0.1, jet: 0.1, balloon: 0.3, car: 0.08, scooter: 0.32 };
-export const EYE = {
-  plane: [0, 0.75, 1.15], biplane: [0, 1.3, -0.5], glider: [0, 0.6, 1.75], seaplane: [0, 0.95, 1.0],
-  jet: [0.5, 0.75, 6.9], balloon: [0, 2.35, 0], car: [-0.32, 1.22, -0.05], scooter: [0, 1.75, -0.15],
+// ---------- 計器の文字盤 ----------
+const LUME = '#dff0c4';
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
+function tex(c) { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }
+// o:{t:名前,u:単位,pts:[[値,角度]..],maj,min,lab,arcs:[[a,b,色]],ink,bg}
+function dial(o, px = 320) {
+  const [c, g] = canvas(px, px), R = px / 2, P = (deg, r) => [R + Math.sin(deg * DEG) * r * R, R - Math.cos(deg * DEG) * r * R];
+  const bg = g.createRadialGradient(R, R * 0.8, 0, R, R, R); bg.addColorStop(0, o.bg || '#26262a'); bg.addColorStop(1, '#131316'); g.fillStyle = bg; g.fillRect(0, 0, px, px);
+  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(255,240,210,${Math.random() * 0.035})`; g.fillRect(Math.random() * px, Math.random() * px, 1 + Math.random() * 2, 1); }
+  const [lo, hi] = [o.pts[0][0], o.pts[o.pts.length - 1][0]]; g.lineCap = 'butt';
+  for (const [a, b, col] of o.arcs || []) { g.strokeStyle = col; g.lineWidth = px * 0.035; g.beginPath(); g.arc(R, R, R * 0.9, (pw(o.pts, a) - 90) * DEG, (pw(o.pts, b) - 90) * DEG); g.stroke(); }
+  g.strokeStyle = LUME; g.fillStyle = LUME;
+  const tick = (v, l, w) => { const d = pw(o.pts, v); g.lineWidth = px * w; g.beginPath(); g.moveTo(...P(d, 0.93)); g.lineTo(...P(d, 0.93 - l)); g.stroke(); };
+  if (o.min) for (let v = lo; v <= hi + 1e-6; v += o.min) tick(v, 0.08, 0.007); for (let v = lo; v <= hi + 1e-6; v += o.maj) tick(v, 0.15, 0.016);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `600 ${px * (o.fs || 0.125)}px ${NUM}`; for (let v = lo; v <= hi + 1e-6; v += o.lab || o.maj) { if (o.skip?.includes(v)) continue; const [x, y] = P(pw(o.pts, v), 0.64); g.fillText(o.fmt ? o.fmt(v) : Math.round(v * 100) / 100, x, y); }
+  g.font = `500 ${px * 0.078}px ${FONT}`; g.fillText(o.t, R, R * (o.ty ?? 0.62)); g.font = `500 ${px * 0.066}px ${NUM}`; g.globalAlpha = 0.75; if (o.u) g.fillText(o.u, R, R * (o.uy ?? 1.42)); g.globalAlpha = 1; o.draw?.(g, R, P);
+  return c;
+}
+const lin = (a, b, d0 = -140, d1 = 140) => [[a, d0], [b, d1]], GRN = '#5f9a52', YEL = '#d9a531', RED = '#c8402c', WHT = '#e8e4d8';
+// 計器の図鑑。needle は S(シミュレーション)から値を読む
+const niceMax = (v, s) => Math.ceil(v / s) * s;
+const G = {
+  asi: (sp) => { const m = niceMax(sp.cruise * 3.6 * (sp.eng?.jet ? 1.6 : 1.75), 20), st = m > 400 ? 100 : m > 220 ? 40 : 20, M = niceMax(m, st), v = sp.vs * 3.6; return { t: '速度', u: 'km/h', pts: [[0, 0], [v * 0.6, 22], [M, 325]], maj: st, min: st / 4, arcs: [[v * 0.92, sp.cruise * 3.0, WHT], [v * 1.05, sp.cruise * 4.0, GRN], [sp.cruise * 4.0, M * 0.96, YEL], [M * 0.96, M, RED]], n: [(S) => S.ias * 3.6 * (S.sw.pitot || S.env.temp > -8 ? 1 : 0.86)] }; },
+  alt: () => ({ t: '高度', u: '×100 m', uy: 1.35, pts: [[0, 0], [10, 360]], maj: 1, min: 0.2, skip: [10], n: [{ f: (S) => (S.pos.y + (S.sw.baro - 0.5) * 80) / 1000 % 10, l: 0.5, w: 1.9 }, { f: (S) => (S.pos.y + (S.sw.baro - 0.5) * 80) / 100 % 10, l: 0.84 }] }),
+  vsi: (sp) => { const m = sp.eng?.jet ? 30 : sp.glider ? 5 : 10; return { t: '昇降', u: 'm/秒', pts: [[-m, -260], [0, -90], [m, 80]], maj: m / 5, min: m / 20, lab: m / (sp.glider ? 5 : 5), fmt: (v) => Math.abs(Math.round(v)), n: [(S) => S.vsi] }; },
+  rpm: (sp, i = 0) => { const m = niceMax(sp.eng.max * 1.15, 500) / 100; return { t: '回転計', u: '×100 rpm', pts: lin(0, m), maj: 5, min: 1, arcs: [[sp.eng.idle / 100, sp.eng.max / 100, GRN], [sp.eng.max / 100, sp.eng.max / 100 + 1, RED]], n: [(S) => S.en[i].rpm / 100 + (S.en[i].run ? Math.sin(S.t * 31) * S.en[i].rough * 0.6 : 0)] }; },
+  rpm2: (sp) => { const o = G.rpm(sp); o.t = '回転 左右'; o.n = [{ f: (S) => S.en[0].rpm / 100, c: '#f0e8c8', tag: '左' }, { f: (S) => S.en[1].rpm / 100, c: '#e8a05a', tag: '右' }]; return o; },
+  map: (sp) => ({ t: '吸気圧', u: 'inHg', pts: lin(10, 40), maj: 5, min: 1, arcs: [[16, 30, GRN], [30.4, 31.4, RED]], n: sp.eng.n > 1 ? [{ f: (S) => S.en[0].map, c: '#f0e8c8' }, { f: (S) => S.en[1].map, c: '#e8a05a' }] : [(S) => S.en[0].map] }),
+  oilT: (sp) => ({ t: '油温', u: '℃', pts: lin(0, 120), maj: 40, min: 10, arcs: [[45, 95, GRN], [105, 107, RED]], fs: 0.17, n: two(sp, (e) => e.oilT) }), oilP: (sp) => ({ t: '油圧', u: 'kg/cm²', pts: lin(0, 8), maj: 2, min: 1, arcs: [[2.5, 6, GRN], [1, 1.2, RED]], fs: 0.17, n: two(sp, (e) => e.oilP) }),
+  cht: (sp) => ({ t: '筒温', u: '℃', pts: lin(0, 300), maj: 100, min: 25, arcs: [[90, 230, GRN], [250, 256, RED]], fs: 0.16, n: two(sp, (e) => e.cht) }), egt: (sp) => ({ t: '排気温', u: '℃', pts: lin(0, sp.eng.jet ? 1000 : 900), maj: sp.eng.jet ? 250 : 300, min: sp.eng.jet ? 50 : 100, arcs: sp.eng.jet ? [[300, 720, GRN], [800, 815, RED]] : [[500, 760, GRN]], fs: 0.14, n: two(sp, (e) => e.egt) }),
+  fuel: () => ({ t: '燃料', u: '左 ・ 右', pts: lin(0, 4, -130, 130), maj: 1, min: 0.5, fmt: (v) => ['空', '¼', '½', '¾', '満'][v], fs: 0.16, arcs: [[0, 0.4, RED]], n: [{ f: (S) => (S.bus || S.spec.noElec ? S.fuel[0] * 4 : 0), c: '#f0e8c8' }, { f: (S) => (S.bus || S.spec.noElec ? S.fuel[1] * 4 : 0), c: '#e8a05a' }] }),
+  fp: (sp) => ({ t: '燃圧', u: '', pts: lin(0, 6), maj: 2, min: 1, arcs: [[2, 5, GRN]], fs: 0.17, n: two(sp, (e) => e.fp * 3.6) }), amp: () => ({ t: '電流', u: 'A', pts: lin(-60, 60, -110, 110), maj: 30, min: 10, fs: 0.15, n: [(S) => S.amps] }), volt: () => ({ t: '電圧', u: 'V', pts: lin(8, 16), maj: 2, min: 1, arcs: [[12, 14.6, GRN]], fs: 0.16, n: [(S) => S.volts] }), vac: () => ({ t: '吸引', u: 'inHg', pts: lin(0, 8), maj: 2, min: 1, arcs: [[4, 5.6, GRN]], fs: 0.17, n: [(S) => S.vac * 4.9] }),
+  n1: (sp, i) => ({ t: i ? 'N1 右' : 'N1 左', u: '%', pts: lin(0, 110), maj: 10, min: 5, lab: 20, arcs: [[50, 98, GRN], [101, 104, RED]], n: [(S) => S.en[i].n1 * 100] }), gm: () => ({ t: 'G', u: '', pts: lin(-2, 6), maj: 1, min: 0.5, n: [(S) => S.nz, { f: (S) => S.maxG, c: RED, l: 0.7, w: 0.6 }] }),
+  clock: () => ({ t: '時計', u: '', pts: [[0, 0], [12, 360]], maj: 1, min: 0.2, skip: [0], bg: '#efe6cc', ink: 1, n: [{ f: () => { const d = new Date(); return (d.getHours() % 12) + d.getMinutes() / 60; }, l: 0.5, w: 1.8 }, { f: () => { const d = new Date(); return d.getMinutes() / 5; }, l: 0.8 }, { f: () => new Date().getSeconds() / 5, l: 0.85, w: 0.4, c: RED }] }),
+  vario: () => ({ t: '上昇気流計', u: 'm/秒', pts: [[-5, -230], [0, -90], [5, 50]], maj: 1, min: 0.5, fmt: (v) => Math.abs(v), arcs: [[0.05, 5, GRN]], n: [{ f: (S) => clamp(S.netto, -5, 5) }] }), envT: () => ({ t: '球皮温度', u: '℃', pts: lin(0, 140), maj: 20, min: 5, arcs: [[60, 110, GRN], [120, 124, RED]], n: [(S) => S.envT] }), tankP: () => ({ t: 'ガス残量', u: '一番 ・ 二番', pts: lin(0, 4, -130, 130), maj: 1, min: 0.5, fmt: (v) => ['空', '¼', '½', '¾', '満'][v], arcs: [[0, 0.6, RED]], n: [{ f: (S) => S.tank[0] * 4, c: '#f0e8c8' }, { f: (S) => S.tank[1] * 4, c: '#e8a05a' }] }),
+  flapG: () => ({ t: 'フラップ', u: '', pts: lin(0, 4, 30, 150), maj: 1, fs: 0.15, fmt: (v) => ['上', '¼', '½', '¾', '全'][v], n: [(S) => S.flap * 4] }), wind: () => ({ t: '対気', u: 'km/h', pts: lin(0, 40), maj: 10, min: 2, n: [(S) => Math.hypot(S.vel.x, S.vel.z) * 3.6] }),
 };
+const two = (sp, f) => (sp.eng.n > 1 ? [{ f: (S) => f(S.en[0]), c: '#f0e8c8' }, { f: (S) => f(S.en[1]), c: '#e8a05a' }] : [(S) => f(S.en[0])]);
 
-function m(list, mat = lowpolyMat) {
-  const x = new THREE.Mesh(merge(list), mat);
-  return x;
-}
-
-function propGroup(color, len, y, z) {
-  const g = new THREE.Group();
-  g.position.set(0, y, z);
-  const blades = m([
-    part(G.box(0.2, len, 0.06), color, [0, 0, 0], [0, 0.3, 0]),
-    part(G.cone(0.28, 0.5, 8), COL.red, [0, 0, 0.2], [PI / 2, 0, 0]),
-  ]);
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(len / 2, 24),
-    new THREE.MeshBasicMaterial({ color: 0xe8eef2, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
-  g.add(blades, disc);
-  g.userData = { blades, disc };
-  return g;
-}
-
-// 計器(まるいメーター)をキャンバスに描く
-function makeGaugeTex(w, h) {
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return { c, g: c.getContext('2d'), tex };
-}
-
-function drawDial(g, cx, cy, r, item, style) {
-  g.save();
-  g.translate(cx, cy);
-  g.fillStyle = style.face;
-  g.beginPath();
-  g.arc(0, 0, r, 0, PI * 2);
-  g.fill();
-  g.strokeStyle = style.rim;
-  g.lineWidth = r * 0.08;
-  g.stroke();
-  if (item.kind === 'attitude') {
-    // 人工水平儀:空と地面の境目が機体の傾きで回る
-    g.save();
-    g.beginPath();
-    g.arc(0, 0, r * 0.9, 0, PI * 2);
-    g.clip();
-    g.rotate(item.roll || 0);
-    const off = clamp(item.pitch || 0, -0.6, 0.6) * r * 1.4;
-    g.fillStyle = '#7fb8e0';
-    g.fillRect(-r, -r * 2 + off, r * 2, r * 2);
-    g.fillStyle = '#a8784e';
-    g.fillRect(-r, off, r * 2, r * 2);
-    g.strokeStyle = '#ffffff';
-    g.lineWidth = 2;
-    g.beginPath();
-    g.moveTo(-r, off);
-    g.lineTo(r, off);
-    g.stroke();
-    g.restore();
-    g.strokeStyle = '#ffcc4a';
-    g.lineWidth = r * 0.08;
-    g.beginPath();
-    g.moveTo(-r * 0.5, 0);
-    g.lineTo(-r * 0.15, 0);
-    g.lineTo(0, r * 0.12);
-    g.lineTo(r * 0.15, 0);
-    g.lineTo(r * 0.5, 0);
-    g.stroke();
-  } else if (item.kind === 'compass') {
-    g.save();
-    g.rotate(-(item.value || 0));
-    g.fillStyle = style.text;
-    g.font = `bold ${r * 0.32}px sans-serif`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    ['N', 'E', 'S', 'W'].forEach((t, i) => {
-      g.save();
-      g.rotate((i * PI) / 2);
-      g.fillStyle = i === 0 ? '#ff6a4a' : style.text;
-      g.fillText(t, 0, -r * 0.66);
-      g.restore();
-    });
-    for (let i = 0; i < 36; i++) {
-      g.rotate(PI / 18);
-      g.fillRect(-1, -r * 0.92, 2, i % 3 === 2 ? r * 0.14 : r * 0.07);
-    }
-    g.restore();
-    g.fillStyle = '#ffcc4a';
-    g.beginPath();
-    g.moveTo(0, -r * 0.5);
-    g.lineTo(-r * 0.12, r * 0.2);
-    g.lineTo(r * 0.12, r * 0.2);
-    g.fill();
-  } else {
-    // ふつうの針のメーター
-    const a0 = -PI * 1.25, a1 = PI * 0.25;
-    g.strokeStyle = style.text;
-    for (let i = 0; i <= 10; i++) {
-      const a = a0 + ((a1 - a0) * i) / 10;
-      g.lineWidth = i % 5 === 0 ? 3 : 1.5;
-      g.beginPath();
-      g.moveTo(Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9);
-      g.lineTo(Math.cos(a) * r * (i % 5 === 0 ? 0.72 : 0.8), Math.sin(a) * r * (i % 5 === 0 ? 0.72 : 0.8));
-      g.stroke();
-    }
-    if (item.red) {
-      g.strokeStyle = '#e0553a';
-      g.lineWidth = r * 0.08;
-      g.beginPath();
-      g.arc(0, 0, r * 0.84, a0 + (a1 - a0) * item.red, a1);
-      g.stroke();
-    }
-    g.fillStyle = style.text;
-    g.font = `${r * 0.22}px sans-serif`;
-    g.textAlign = 'center';
-    g.fillText(item.label, 0, r * 0.36);
-    g.font = `bold ${r * 0.26}px sans-serif`;
-    g.fillText(item.text, 0, r * 0.66);
-    const v = item.center ? 0.5 + clamp(item.value / item.max, -1, 1) * 0.5 : clamp(item.value / item.max, 0, 1);
-    const a = a0 + (a1 - a0) * v;
-    g.strokeStyle = '#ffcc4a';
-    g.lineWidth = r * 0.07;
-    g.lineCap = 'round';
-    g.beginPath();
-    g.moveTo(0, 0);
-    g.lineTo(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78);
-    g.stroke();
-    g.fillStyle = style.rim;
-    g.beginPath();
-    g.arc(0, 0, r * 0.1, 0, PI * 2);
-    g.fill();
-  }
-  g.restore();
-}
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-
-function drawPanel(gt, items, style) {
-  const { g, c } = gt;
-  g.fillStyle = style.bg;
-  g.fillRect(0, 0, c.width, c.height);
-  const n = items.length;
-  const r = Math.min(c.height * 0.42, (c.width / n) * 0.42);
-  items.forEach((it, i) => drawDial(g, (c.width / n) * (i + 0.5), c.height / 2, r, it, style));
-  gt.tex.needsUpdate = true;
-}
-
-function gaugePlane(gt, w, h, pos) {
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: gt.tex, color: 0xe8e8e8 }));
-  mesh.rotation.y = PI;
-  mesh.position.set(...pos);
-  return mesh;
-}
-
-// ---------------------------------------------------------------- 機体ごとの操縦席
-function buildPlaneLike(id) {
-  const g = new THREE.Group();
-  const sea = id === 'seaplane';
-  const body = sea ? COL.sky : COL.cream;
-  const cowl = sea ? COL.white : COL.red;
-  const L = [
-    part(G.box(1.3, 0.38, 0.14), panel, [0, -0.56, 0.8]),
-    part(G.box(1.36, 0.06, 0.34), dark, [0, -0.35, 0.82]),
-    part(G.cyl(0.78, 0.82, 1.5, 10), body, [0, -1.2, 1.55], [PI / 2, 0, 0]),
-    part(G.cyl(0.55, 0.78, 0.9, 10), cowl, [0, -1.2, 2.7], [PI / 2, 0, 0]),
-    part(G.box(0.07, 0.8, 0.07), body, [0.64, 0.02, 0.86], [-0.32, 0, -0.08]),
-    part(G.box(0.07, 0.8, 0.07), body, [-0.64, 0.02, 0.86], [-0.32, 0, 0.08]),
-    part(G.box(1.36, 0.08, 0.1), body, [0, 0.42, 0.72]),
-    part(G.box(1.4, 0.05, 1.5), 0xd8d2c4, [0, 0.47, 0.05]),
-    part(G.box(0.06, 1.1, 0.06), body, [0.7, -0.05, -0.35]),
-    part(G.box(0.06, 1.1, 0.06), body, [-0.7, -0.05, -0.35]),
-    part(G.box(0.06, 0.08, 1.4), body, [0.7, -0.32, 0.2]),
-    part(G.box(0.06, 0.08, 1.4), body, [-0.7, -0.32, 0.2]),
-    // 翼(頭の上から左右へ)
-    part(G.box(5.2, 0.22, 1.7), sea ? COL.white : COL.cream, [3.3, 0.28, -0.3]),
-    part(G.box(5.2, 0.22, 1.7), sea ? COL.white : COL.cream, [-3.3, 0.28, -0.3]),
-    part(G.box(5.2, 0.24, 0.4), sea ? COL.sky : COL.red, [3.3, 0.29, 0.4]),
-    part(G.box(5.2, 0.24, 0.4), sea ? COL.sky : COL.red, [-3.3, 0.29, 0.4]),
-    part(G.box(0.08, 1.6, 0.1), COL.navy, [1.5, -0.35, -0.3], [0, 0, 0.78]),
-    part(G.box(0.08, 1.6, 0.1), COL.navy, [-1.5, -0.35, -0.3], [0, 0, -0.78]),
-    part(G.box(0.07, 0.07, 0.34), dark, [0, -0.62, 0.6]),
-  ];
-  if (sea) {
-    for (const s of [-1, 1]) {
-      L.push(part(G.box(0.7, 0.55, 5.6), COL.red, [s * 1.7, -2.8, 0.6]));
-      L.push(part(G.box(0.1, 1.5, 0.1), COL.navy, [s * 1.3, -1.9, 1.4], [0, 0, s * 0.35]));
-    }
-  }
-  g.add(m(L));
-  const yoke = new THREE.Group();
-  yoke.position.set(0, -0.5, 0.44);
-  yoke.add(m([
-    part(G.box(0.36, 0.05, 0.05), grip, [0, 0, 0]),
-    part(G.box(0.05, 0.12, 0.05), grip, [0.17, 0.05, 0]),
-    part(G.box(0.05, 0.12, 0.05), grip, [-0.17, 0.05, 0]),
-  ]));
-  g.add(yoke);
-  const prop = propGroup(COL.navy, 2.8, -1.2, 3.2);
-  g.add(prop);
-  const gt = makeGaugeTex(512, 128);
-  g.add(gaugePlane(gt, 1.16, 0.29, [0, -0.56, 0.725]));
-  return { group: g, gt, yoke, prop, style: { bg: '#3d4256', face: '#1e2130', rim: '#7a7f92', text: '#f2eedc' }, kind: 'plane' };
-}
-
-function buildBiplane() {
-  const g = new THREE.Group();
-  const L = [
-    part(G.cyl(0.82, 0.78, 3.4, 10), COL.yellow, [0, -1.25, 2.1], [PI / 2, 0, 0]),
-    part(G.cyl(0.6, 0.82, 0.8, 10), COL.red, [0, -1.25, 4.1], [PI / 2, 0, 0]),
-    part(G.box(9.6, 0.18, 1.5), COL.red, [0, 0.42, 1.4]),
-    part(G.box(9.0, 0.18, 1.4), COL.red, [0, -1.72, 1.3]),
-    part(G.box(0.9, 0.08, 0.08), 0x6b4a32, [0, -0.46, 0.45]),
-    part(G.box(0.08, 0.08, 1.0), 0x6b4a32, [0.45, -0.46, 0]),
-    part(G.box(0.08, 0.08, 1.0), 0x6b4a32, [-0.45, -0.46, 0]),
-    part(G.box(0.7, 0.24, 0.1), 0x5e3c26, [0, -0.6, 0.42]),
-  ];
-  for (const x of [-3.2, 3.2, -1.0, 1.0]) L.push(part(G.box(0.1, 2.15, 0.1), COL.navy, [x, -0.65, 1.35]));
-  g.add(m(L));
-  // 小さな風よけ(すきとおったガラス)
-  const ws = new THREE.Mesh(G.box(0.6, 0.3, 0.02), new THREE.MeshBasicMaterial({ color: 0xcfe4ee, transparent: true, opacity: 0.22, depthWrite: false }));
-  ws.position.set(0, -0.3, 0.5);
-  ws.rotation.x = -0.4;
-  g.add(ws);
-  const yoke = new THREE.Group();
-  yoke.position.set(0, -0.95, 0.25);
-  yoke.add(m([part(G.box(0.05, 0.5, 0.05), grip, [0, 0.25, 0]), part(G.box(0.1, 0.1, 0.1), grip, [0, 0.5, 0])]));
-  g.add(yoke);
-  const prop = propGroup(COL.wood, 2.6, -1.25, 4.6);
-  g.add(prop);
-  const gt = makeGaugeTex(384, 128);
-  g.add(gaugePlane(gt, 0.6, 0.2, [0, -0.6, 0.365]));
-  return { group: g, gt, yoke, prop, style: { bg: '#5e3c26', face: '#1e1a16', rim: '#c9a46a', text: '#f2eedc' }, kind: 'plane' };
-}
-
-function buildGlider() {
-  const g = new THREE.Group();
-  const L = [
-    part(G.cone(0.5, 2.0, 10), COL.white, [0, -0.62, 1.6], [PI / 2, 0, 0]),
-    part(G.box(0.8, 0.26, 0.12), panel, [0, -0.38, 0.6]),
-    part(G.torus(0.52, 0.025, 4, 14, PI), dark, [0, -0.3, -0.45], [0, 0, 0], [0.9, 1, 1]),
-    part(G.box(0.04, 0.04, 0.9), dark, [0, 0.24, -0.1]),
-    part(G.box(0.05, 0.08, 1.6), COL.white, [0.46, -0.32, 0.1]),
-    part(G.box(0.05, 0.08, 1.6), COL.white, [-0.46, -0.32, 0.1]),
-    part(G.box(8.6, 0.12, 0.95), COL.white, [4.75, -0.18, -1.15], [0, 0, 0.06]),
-    part(G.box(8.6, 0.12, 0.95), COL.white, [-4.75, -0.18, -1.15], [0, 0, -0.06]),
-    part(G.box(1.0, 0.14, 0.5), COL.teal, [8.7, 0.38, -1.2], [0, 0, 0.06]),
-    part(G.box(1.0, 0.14, 0.5), COL.teal, [-8.7, 0.38, -1.2], [0, 0, -0.06]),
-  ];
-  g.add(m(L));
-  // 毛糸(横すべりを知らせる)
-  const yarn = new THREE.Mesh(G.box(0.012, 0.012, 0.12), new THREE.MeshBasicMaterial({ color: 0xd04030 }));
-  yarn.geometry.translate(0, 0, -0.06);
-  yarn.position.set(0, 0.2, 0.74);
-  g.add(yarn);
-  const yoke = new THREE.Group();
-  yoke.position.set(0, -0.75, 0.3);
-  yoke.add(m([part(G.box(0.04, 0.4, 0.04), grip, [0, 0.2, 0])]));
-  g.add(yoke);
-  const gt = makeGaugeTex(384, 128);
-  g.add(gaugePlane(gt, 0.72, 0.22, [0, -0.38, 0.535]));
-  return { group: g, gt, yoke, yarn, style: { bg: '#3d4256', face: '#1e2130', rim: '#7a7f92', text: '#f2eedc' }, kind: 'glider' };
-}
-
-function buildJet() {
-  const g = new THREE.Group();
-  const cx = -0.5; // 機体のまんなか(右に0.5m)
-  const L = [
-    part(G.box(2.0, 0.42, 0.2), 0x30343f, [cx, -0.58, 0.8]),
-    part(G.box(2.1, 0.07, 0.4), 0x22252e, [cx, -0.35, 0.85]),
-    part(G.box(0.1, 0.65, 0.1), 0xdcdcd4, [cx, 0.05, 1.0], [-0.5, 0, 0]),
-    part(G.box(0.08, 0.7, 0.08), 0xdcdcd4, [0.75, 0.0, 0.95], [-0.4, 0, -0.15]),
-    part(G.box(0.08, 0.7, 0.08), 0xdcdcd4, [cx - 1.25, 0.0, 0.95], [-0.4, 0, 0.15]),
-    part(G.box(2.2, 0.1, 0.5), 0xdcdcd4, [cx, 0.36, 0.6]),
-    part(G.box(2.2, 0.06, 1.8), 0xc8c8c0, [cx, 0.42, -0.4]),
-    part(G.box(0.45, 0.25, 0.9), 0x30343f, [cx, -0.62, 0.2]),
-    part(G.box(0.06, 0.18, 0.06), 0x111111, [cx + 0.08, -0.42, 0.25]),
-    part(G.box(0.06, 0.18, 0.06), 0x111111, [cx - 0.08, -0.42, 0.25]),
-    part(G.box(0.08, 0.5, 1.2), 0xdcdcd4, [0.8, -0.25, 0.2]),
-  ];
-  g.add(m(L));
-  const yoke = new THREE.Group();
-  yoke.position.set(0, -0.55, 0.45);
-  yoke.add(m([
-    part(G.box(0.34, 0.05, 0.05), grip, [0, 0, 0]),
-    part(G.box(0.05, 0.14, 0.05), grip, [0.16, 0.06, 0]),
-    part(G.box(0.05, 0.14, 0.05), grip, [-0.16, 0.06, 0]),
-  ]));
-  g.add(yoke);
-  const gt = makeGaugeTex(640, 128);
-  g.add(gaugePlane(gt, 1.85, 0.37, [cx, -0.58, 0.695]));
-  return { group: g, gt, yoke, style: { bg: '#141820', face: '#0b0e14', rim: '#3a4250', text: '#9fe6c8' }, kind: 'plane' };
-}
-
-function buildBalloon() {
-  const g = new THREE.Group();
-  const B = 1.0, rim = -1.13;
-  const L = [];
-  for (const [x, z, w, d] of [[0, B, 2.05, 0.16], [0, -B, 2.05, 0.16], [B, 0, 0.16, 2.05], [-B, 0, 0.16, 2.05]]) {
-    L.push(part(G.box(w, 0.16, d), 0x5e3c26, [x, rim, z]));
-    L.push(part(G.box(w * 0.98, 1.2, d * 0.98), COL.wood, [x, rim - 0.68, z]));
-  }
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const a = new THREE.Vector3(sx * 0.95, rim, sz * 0.95), b = new THREE.Vector3(sx * 0.35, 2.0, sz * 0.35);
-    const mid = a.clone().add(b).multiplyScalar(0.5);
-    const len = a.distanceTo(b);
-    const geo = G.box(0.03, len, 0.03);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-    geo.applyQuaternion(q);
-    L.push(part(geo, 0x6b5440, [mid.x, mid.y, mid.z]));
-  }
-  L.push(part(G.cyl(0.35, 0.35, 0.5, 8), COL.grey, [0, 2.25, 0]));
-  L.push(part(G.box(0.8, 0.05, 0.8), COL.grey, [0, 2.0, 0]));
-  L.push(part(G.box(0.3, 0.12, 0.2), panel, [0, rim + 0.12, 0.85]));
-  g.add(m(L));
-  // 気球の中(見上げると、しま模様の天井)
-  const stripes = [COL.red, COL.cream, COL.yellow, COL.cream];
-  const inner = part(G.sph(7, 16, 10), (c) => stripes[Math.floor(((Math.atan2(c.z, c.x) + PI) / (PI * 2)) * 12) % 4], [0, 11.6, 0], [0, 0, 0], [1, 1.15, 1]);
-  const env = new THREE.Mesh(inner, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.BackSide, emissive: 0x6a3a20, emissiveIntensity: 0.35 }));
-  g.add(env);
-  const flame = new THREE.Mesh(G.cone(0.42, 1.8, 6), new THREE.MeshBasicMaterial({ color: 0xffa64a }));
-  flame.position.set(0, 3.4, 0);
-  g.add(flame);
-  const gt = makeGaugeTex(256, 128);
-  const gp = gaugePlane(gt, 0.3, 0.15, [0, rim + 0.22, 0.74]);
-  gp.rotation.x = -0.6;
-  g.add(gp);
-  return { group: g, gt, flame, style: { bg: '#3d4256', face: '#1e2130', rim: '#7a7f92', text: '#f2eedc' }, kind: 'balloon' };
-}
-
-function buildCar() {
-  const g = new THREE.Group();
-  const cx = 0.32;
-  const L = [
-    part(G.box(1.52, 0.3, 0.42), 0xe8dfc8, [cx, -0.4, 0.78]),
-    part(G.box(1.54, 0.05, 0.5), 0x8fcfc0, [cx, -0.24, 0.85]),
-    part(G.box(0.08, 0.72, 0.08), 0x8fcfc0, [cx + 0.68, -0.02, 0.72], [-0.45, 0, -0.08]),
-    part(G.box(0.08, 0.72, 0.08), 0x8fcfc0, [cx - 0.68, -0.02, 0.72], [-0.45, 0, 0.08]),
-    part(G.box(1.44, 0.06, 0.1), 0x8fcfc0, [cx, 0.27, 0.56]),
-    part(G.box(1.42, 0.04, 1.6), 0xd8d2c4, [cx, 0.3, -0.25]),
-    part(G.box(1.5, 0.12, 1.3), 0x8fcfc0, [cx, -0.48, 1.7], [0.1, 0, 0]),
-    part(G.box(0.24, 0.07, 0.03), 0x222222, [cx, 0.17, 0.52]),
-    part(G.box(0.06, 0.06, 0.06), 0x222222, [cx, 0.23, 0.53]),
-    part(G.box(0.08, 0.6, 0.06), 0x8fcfc0, [cx + 0.73, -0.3, 0.1]),
-    part(G.box(0.08, 0.6, 0.06), 0x8fcfc0, [cx - 0.73, -0.3, 0.1]),
-    part(G.box(0.07, 0.06, 1.6), 0x8fcfc0, [cx + 0.73, -0.32, -0.3]),
-    part(G.box(0.07, 0.06, 1.6), 0x8fcfc0, [cx - 0.73, -0.32, -0.3]),
-    part(G.box(0.5, 0.03, 0.03), 0x222222, [cx - 0.2, -0.22, 1.02], [0, 0.2, 0.08]),
-    part(G.box(0.5, 0.03, 0.03), 0x222222, [cx + 0.45, -0.22, 1.02], [0, 0.2, 0.08]),
-    part(G.box(0.06, 0.2, 0.2), grip, [0, -0.55, 0.62], [0.5, 0, 0]),
-  ];
-  g.add(m(L));
-  const wheel = new THREE.Group();
-  wheel.position.set(0, -0.33, 0.45);
-  wheel.rotation.x = 0.45;
-  wheel.add(m([
-    part(G.torus(0.19, 0.028, 5, 16), grip, [0, 0, 0]),
-    part(G.box(0.36, 0.035, 0.03), grip, [0, 0, 0]),
-    part(G.box(0.035, 0.18, 0.03), grip, [0, -0.09, 0]),
-    part(G.cyl(0.05, 0.05, 0.04, 8), 0xc65a43, [0, 0, -0.02], [PI / 2, 0, 0]),
-  ]));
-  g.add(wheel);
-  const gt = makeGaugeTex(256, 128);
-  g.add(gaugePlane(gt, 0.42, 0.21, [0, -0.32, 0.6]));
-  return { group: g, gt, wheel, style: { bg: '#e8dfc8', face: '#fbf6e4', rim: '#3d4b6e', text: '#3a3f5c' }, kind: 'car' };
-}
-
-function buildScooter() {
-  const g = new THREE.Group();
-  const L = [
-    part(G.box(0.55, 0.1, 0.12), COL.cream, [0, -1.0, 0.55]),
-    part(G.box(0.5, 0.3, 0.08), COL.cream, [0, -1.15, 0.55], [-0.2, 0, 0]),
-  ];
-  g.add(m(L));
-  const bar = new THREE.Group();
-  bar.position.set(0, -0.67, 0.62);
-  bar.add(m([
-    part(G.box(0.72, 0.05, 0.05), COL.grey, [0, 0, 0]),
-    part(G.box(0.12, 0.06, 0.06), grip, [0.32, 0, 0]),
-    part(G.box(0.12, 0.06, 0.06), grip, [-0.32, 0, 0]),
-    part(G.box(0.2, 0.04, 0.16), COL.red, [0, 0.02, 0.0]),
-    part(G.box(0.02, 0.3, 0.02), COL.grey, [0.26, 0.15, 0.02]),
-    part(G.box(0.02, 0.3, 0.02), COL.grey, [-0.26, 0.15, 0.02]),
-    part(G.cyl(0.06, 0.06, 0.02, 10), 0xcfd8de, [0.26, 0.32, 0.02], [PI / 2, 0, 0]),
-    part(G.cyl(0.06, 0.06, 0.02, 10), 0xcfd8de, [-0.26, 0.32, 0.02], [PI / 2, 0, 0]),
-    part(G.box(0.1, 0.08, 0.16), 0xe3b54d, [0.32, 0.02, -0.12]),
-    part(G.box(0.1, 0.08, 0.16), 0xe3b54d, [-0.32, 0.02, -0.12]),
-  ]));
-  g.add(bar);
-  const gt = makeGaugeTex(128, 128);
-  const gp = gaugePlane(gt, 0.15, 0.15, [0, -0.58, 0.6]);
-  gp.rotation.x = -0.4;
-  bar.add(gp);
-  gp.position.set(0, 0.09, 0.0);
-  return { group: g, gt, bar, style: { bg: '#c65a43', face: '#fbf6e4', rim: '#3d4b6e', text: '#3a3f5c' }, kind: 'scooter' };
-}
-
-const BUILD = {
-  plane: () => buildPlaneLike('plane'), seaplane: () => buildPlaneLike('seaplane'), biplane: buildBiplane,
-  glider: buildGlider, jet: buildJet, balloon: buildBalloon, car: buildCar, scooter: buildScooter,
+// 操作の説明(マウスをのせると出る)
+export const TIPS = {
+  bat: ['主電源', 'バッテリーをつなぐ。計器・灯り・始動機の元'], alt: ['発電機', 'エンジンの力で電気をつくり、電池を充電する'], fuel: ['燃料コック', 'どのタンクの燃料を使うか選ぶ'], pump: ['燃料ポンプ', '電気で燃料を送る。始動と離着陸のときに'], prime: ['プライマー', '始動前に、燃料をエンジンへ直接ひと吹き。冷えていたら2〜3回。入れすぎると「かぶる」'], mix: ['ミクスチャー', '燃料の濃さ。高く上がったら少しずつ薄く。いっぱいに引くとエンジンが止まる'], thr: ['スロットル', 'エンジンの力。R(上げる)と F(下げる)でも動く'], prop: ['プロペラピッチ', '羽根の角度で回転数を決める。離陸は最前、巡航は少し手前'], mag: ['マグネトー', '点火装置。右・左・両。始動位置で始動機が回る(両のままにする)'], start: ['始動ボタン', '押している間、始動機が回る'], cheat: ['気化器ヒーター', '気化器についた氷をとかす。少し力が落ちる'], cowl: ['カウルフラップ', 'エンジンの冷やし口。地上と上昇で開き、巡航で閉じる'], flap: ['フラップ', 'ゆっくり飛ぶための、つばさの後ろの板'], gear: ['着陸脚', '車輪の出し入れ。地上ではロックされる'], trim: ['トリム', '操縦桿から手をはなしても、まっすぐ飛ぶように調整'], brake: ['駐機ブレーキ', '止まっているときの車輪のブレーキ'], pitot: ['ピトー管ヒーター', '速度計の管が凍るのをふせぐ'], nav: ['航空灯', '左が赤、右が緑'], bcn: ['衝突防止灯', '赤い点滅。エンジンをかける前に'], ldg: ['着陸灯', '前を照らす灯り'], plight: ['計器の明かり', '夜の計器盤を照らす'], rad: ['ラジオ電源', '空の上のラジオ'], freq: ['選局つまみ', 'ダイヤルを回して放送局をさがす'], vol: ['音量つまみ', 'ラジオの音の大きさ'], baro: ['気圧の補正', '高度計のずれを直す'], ap: ['自動操縦', 'いまの向きと高さを保つ。桿を動かすと、その間だけ手動'], spoil: ['エアブレーキ', 'つばさの上に板を立てて、降りやすくする'], hook: ['曳航索フック', '引っぱってもらうロープをつなぐ/はなす'], ready: ['出発の合図', 'ウインチ係に「準備よし」を送る'], wrud: ['水かじ', '水の上で曲がるための小さなかじ。離水の前に上げる'], iner: ['はずみ車', '押している間、重い円盤を回して勢いをためる(5秒ほど)'], eng: ['接続レバー', 'はずみ車の勢いをエンジンにつなぐ'], ign: ['点火器', '火花をとばして、燃料に火をつける'], cut: ['燃料レバー', '回転が10%をこえたら開く。早すぎると過熱(ホットスタート)'], pilot: ['種火の栓', '種火にガスを送る'], tk: ['タンク切替', '一番・二番のガスボンベを選ぶ'], b1: ['バーナー 左', '引いている間、炎が出る(Space / Shift)。効くまで十秒ほど待つ'], b2: ['バーナー 右', 'もうひとつの炎。急ぐときは両方'], vent: ['排気弁の綱', '引くと天辺がひらいて、熱い空気がぬける'], tl: ['回転弁 左', 'かごを左へ回す'], tr: ['回転弁 右', 'かごを右へ回す'], canopy: ['風防の小窓', '外の音と風が入ってくる'], yoke: ['操縦桿', '矢印キー / WASD で動く。クリックでしまえる'], charm: ['お守り', '「空路安全」。ゆらゆらゆれる'], reset: ['G計の針もどし', '最大値の赤い針をもどす'],
 };
 
 export class Cockpit {
-  constructor() {
-    this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, 1, 0.02, 60);
-    this.hemi = new THREE.HemisphereLight(0xffffff, 0x6a6050, 1.3);
-    this.sun = new THREE.DirectionalLight(0xffffff, 1.6);
-    this.scene.add(this.hemi, this.sun, this.sun.target);
-    this.cache = {};
-    this.cur = null;
-    this.gaugeT = 0;
-    this._q = new THREE.Quaternion();
-    this._white = new THREE.Color(0xffffff);
+  constructor(spec, S, craft, chartTex) {
+    this.spec = spec; this.S = S; this.scene = new THREE.Scene(); this.root = new THREE.Group(); this.scene.add(this.root); this.eye = new V3(...spec.eye);
+    this.ctrl = {}; this.hits = []; this.upd = []; this.faces = []; this.chart = chartTex; this.t = 0; this.night = 0;
+    this.sun = new THREE.DirectionalLight(0xffffff, 1); this.sun.castShadow = true; this.sun.shadow.mapSize.set(1024, 1024); const c = this.sun.shadow.camera; c.left = c.bottom = -1.5; c.right = c.top = 1.5; c.near = 1; c.far = 16; this.sun.shadow.bias = -0.0008; this.sun.shadow.normalBias = 0.006; this.sun.shadow.radius = 3; this.scene.add(this.sun, this.sun.target);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x807060, 1); this.scene.add(this.hemi); this.lamp = new THREE.PointLight(0xff9a5a, 0, 2.2, 1.6); this.lamp.position.set(0, -0.02, -0.42); this.root.add(this.lamp);
+    this.body = new THREE.Group(); this.root.add(this.body); this.root.position.copy(this.eye);
+    LAYOUT[spec.id].call(this, spec, craft); this.craft = craft;
+    this.ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.055, 8, 36), new THREE.MeshBasicMaterial({ color: 0xffb13a, transparent: true, opacity: 0.9, depthTest: false })); this.ring.renderOrder = 20; this.ring.visible = false; this.root.add(this.ring);
+    this.hov = new THREE.Mesh(new THREE.TorusGeometry(1, 0.03, 8, 36), new THREE.MeshBasicMaterial({ color: 0xfff4d8, transparent: true, opacity: 0.75, depthTest: false })); this.hov.renderOrder = 21; this.hov.visible = false; this.root.add(this.hov);
   }
-
-  set(id) {
-    if (this.cur) this.scene.remove(this.cur.group);
-    this.cur = this.cache[id] || (this.cache[id] = BUILD[id]());
-    this.scene.add(this.cur.group);
-    this.id = id;
-    this.gaugeT = 1; // すぐに計器を描く
+  // 部品の登録。obj:動く部分 kind:さわり方
+  reg(id, g, kind, size, d = {}) {
+    const h = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshBasicMaterial({ visible: false })); if (d.hp) h.position.set(...d.hp); g.add(h); const k = d.key || id; h.userData.id = k; this.hits.push(h);
+    this.ctrl[k] = { id, key: k, kind, g, hit: h, r: Math.min(Math.max(size[0], size[1]) * 0.62, 0.052), ...d }; return this.ctrl[k];
   }
-
-  // vq: のりものの向き / look: 見回し(のりもの基準)/ s: 計器にうつす値
-  update(dt, vq, look, sunDir, light, s) {
-    const C = this.cur;
-    if (!C) return;
-    // 光は景色と同じ方向から(のりもの基準に直す)
-    this._q.copy(vq).invert();
-    this.sun.position.copy(sunDir).applyQuaternion(this._q).multiplyScalar(10);
-    this.hemi.position.set(0, 1, 0).applyQuaternion(this._q);
-    this.sun.color.copy(light.sunColor);
-    this.sun.intensity = light.sunI * 0.85;
-    this.hemi.color.copy(light.sky);
-    this.hemi.groundColor.copy(light.ground).lerp(this._white, 0.45);
-    this.hemi.intensity = light.hemiI;
-    this.camera.quaternion.copy(look);
-    this.camera.position.copy(s.head);
-    // 動く部品
-    if (C.prop) {
-      C.prop.rotation.z += (25 + s.throttle * 35) * dt;
-      C.prop.userData.blades.visible = s.throttle < 0.05 && s.speed < 1 ? true : Math.random() < 0.35;
-      C.prop.userData.disc.material.opacity = s.throttle < 0.05 && s.speed < 1 ? 0.03 : 0.1;
-    }
-    if (C.yoke) {
-      C.yoke.rotation.z = s.inRoll * 0.6;
-      C.yoke.rotation.x = -s.inPitch * 0.25;
-    }
-    if (C.wheel) C.wheel.rotation.z = s.inRoll * 1.6;
-    if (C.bar) C.bar.rotation.y = -s.inRoll * 0.25;
-    if (C.flame) {
-      C.flame.visible = s.burner;
-      C.flame.scale.set(1, 0.8 + Math.random() * 0.5, 1);
-    }
-    if (C.yarn) C.yarn.rotation.y = clamp(s.slip * 3, -0.8, 0.8);
-    // 計器は1秒に10回描きなおす
-    this.gaugeT += dt;
-    if (this.gaugeT > 0.1) {
-      this.gaugeT = 0;
-      drawPanel(C.gt, this.items(s), C.style);
+  // ---------- 盤(パネル)をひとつ作る ----------
+  surface({ p, r = [0, 0, 0], w, h, m = 'crackle', col = '#4a4a4e', items, edge = 0.016, bare }) {
+    const g = new THREE.Group(); g.position.set(...p); g.rotation.set(...r); this.body.add(g); const k = new Kit('in');
+    if (!bare) { k.box(m, col, [w, h, 0.012], [0, 0, -0.007]); for (const s of [-1, 1]) { k.box('metal', '#8d8a80', [w + edge, 0.006, 0.02], [0, s * h / 2, -0.004]); k.box('metal', '#8d8a80', [0.006, h + edge, 0.02], [s * w / 2, 0, -0.004]); } }
+    const D = Math.min(2600, 3600 / Math.max(w, h)), [cv, c] = canvas(w * D, h * D); c.textAlign = 'center'; c.textBaseline = 'middle';
+    const X = (x) => (x + w / 2) * D, Y = (y) => (h / 2 - y) * D; this.L = { c, X, Y, D, ink: '#f1e8d0' };
+    if (!bare) { c.strokeStyle = 'rgba(0,0,0,.35)'; for (let x = -w / 2 + 0.02; x <= w / 2; x += (w - 0.04) / Math.max(1, Math.round(w / 0.28))) for (const s of [-1, 1]) this.screw(k, x, s * (h / 2 - 0.013)); }
+    for (const it of items) this.item(g, k, it); const b = k.build(); g.add(b);
+    const t = tex(cv), pl = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat({ map: t, emissiveMap: t, emissive: 0xffffff, ei: 0, transparent: true, air: false, rough: 0.9, flat: false, side: THREE.FrontSide, depthWrite: false })); pl.position.z = 0.0008; pl.receiveShadow = true; g.add(pl); this.faces.push(pl.material); return g;
+  }
+  screw(k, x, y) { k.cyl('metal', '#a8a498', 0.0045, 0.005, 0.003, [x, y, 0.001], [PI / 2, 0, 0], 8); k.box('metal', '#4a4844', [0.007, 0.0012, 0.0012], [x, y, 0.003], [0, 0, x * 40]); }
+  text(s, x, y, size = 0.0115, col, w = 700) { const L = this.L; L.c.font = `${w} ${size * L.D}px ${FONT}`; L.c.fillStyle = col || L.ink; String(s).split('\n').forEach((q, i) => L.c.fillText(q, L.X(x), L.Y(y - i * size * 1.15))); }
+  item(g, k, it) {
+    const { x = 0, y = 0 } = it, S = this.S, sw = S.sw, id = it.id, key = it.k || id, G2 = new THREE.Group(); G2.position.set(x, y, 0); g.add(G2); const lab = it.l ?? TIPS[id]?.[0] ?? '';
+    switch (it.t) {
+      case 'tog': { // 倒すスイッチ
+        k.cyl('metal', '#b8b4a8', 0.0105, 0.0115, 0.006, [x, y, 0.003], [PI / 2, 0, 0], 6); k.cyl('metal', '#8d8a80', 0.007, 0.0075, 0.009, [x, y, 0.006], [PI / 2, 0, 0], 12);
+        const q = new Kit('in'); q.cyl('chrome', '#dedbd0', 0.0027, 0.0036, 0.022, [0, 0.011, 0]); q.sph(it.c ? 'gloss' : 'chrome', it.c || '#e8e4d8', 0.0052, [0, 0.024, 0], [1, 1.35, 1], 10); const l = q.build(); l.position.z = 0.009; G2.add(l); if (it.red) { this.L.c.fillStyle = '#a83a2a'; this.L.c.fillRect(this.L.X(x - 0.021), this.L.Y(y + 0.029), 0.042 * this.L.D, 0.058 * this.L.D); }
+        let v = sw[key]; this.upd.push((s, dt) => { v = damp(v, sw[key] ? 1 : 0, 30, dt); l.rotation.x = lerp(PI / 2 + 0.55, PI / 2 - 0.55, v) - 0; }); this.text(lab, x, y - 0.0405, it.fs); if (it.on !== 0) { this.text(it.on || '入', x + 0.0, y + 0.027, 0.0075); } this.reg(id, G2, 'tog', [0.044, 0.062, 0.05], { hp: [0, 0, 0.02], key }); break; }
+      case 'rot': { // 切りかえつまみ
+        const n = it.pos.length, a0 = it.a0 ?? -60, a1 = it.a1 ?? 60, R = it.r || 0.018, A = (i) => a0 + (a1 - a0) * i / (n - 1); k.cyl('metal', '#8d8a80', R * 1.15, R * 1.2, 0.004, [x, y, 0.002], [PI / 2, 0, 0], 20); const q = new Kit('in'); q.cyl('gloss', it.c || '#26262a', R * 0.92, R, 0.015, [0, 0, 0.0115], [PI / 2, 0, 0], 16); q.box('gloss', it.c || '#26262a', [R * 0.5, R * 2.1, 0.013], [0, 0, 0.022]); q.box('smooth', '#f4ecd2', [R * 0.12, R * 0.9, 0.0015], [0, R * 0.55, 0.0292]); const l = q.build(); G2.add(l);
+        it.pos.forEach((s, i) => { const a = A(i) * DEG; this.text(s, x + Math.sin(a) * R * 1.85, y + Math.cos(a) * R * 1.75, it.ps || 0.0105); }); this.text(lab, x, y - R * 1.75, it.fs); let v = sw[key]; this.upd.push((s, dt) => { v = damp(v, sw[key], 22, dt); l.rotation.z = -A(v) * DEG; }); this.reg(id, G2, 'rot', [R * 3, R * 3, 0.06], { hp: [0, 0, 0.02], n, key, spring: it.spring, pos: it.pos }); break; }
+      case 'knob': { const R = it.r || 0.012; const q = new Kit('in'); q.cyl('gloss', it.c || '#2b2b30', R * 0.9, R, 0.016, [0, 0, 0.01], [PI / 2, 0, 0], 14); for (let i = 0; i < 12; i++) q.box('gloss', it.c || '#2b2b30', [R * 0.18, R * 0.18, 0.015], [Math.cos(i / 6 * PI) * R, Math.sin(i / 6 * PI) * R, 0.01], [0, 0, i / 6 * PI]); q.box('smooth', '#f4ecd2', [R * 0.14, R * 0.7, 0.001], [0, R * 0.5, 0.0184]); const l = q.build(); G2.add(l); k.cyl('metal', '#8d8a80', R * 1.25, R * 1.3, 0.003, [x, y, 0.0015], [PI / 2, 0, 0], 18); if (lab) this.text(lab, x, y - R - 0.012, it.fs || 0.0095); this.upd.push(() => { l.rotation.z = -(sw[id] - 0.5) * (it.turn || 4.7); }); this.reg(id, G2, 'cont', [R * 2.8, R * 2.8, 0.05], { hp: [0, 0, 0.015], sens: it.sens || 1 }); break; }
+      case 'btn': { const c = it.c || '#b8382a'; k.cyl('metal', '#b8b4a8', 0.0165, 0.0175, 0.007, [x, y, 0.0035], [PI / 2, 0, 0], 20); const q = new Kit('in'); q.cyl('gloss', c, 0.0115, 0.0125, 0.012, [0, 0, 0.008], [PI / 2, 0, 0], 18); const l = q.build(); G2.add(l); this.text(lab, x, y - 0.029, it.fs); let v = 0; this.upd.push((s, dt) => { v = damp(v, sw[key] ? 1 : 0, 35, dt); l.position.z = -0.006 * v; }); this.reg(id, G2, it.latch ? 'tog' : 'mom', [0.04, 0.04, 0.05], { hp: [0, 0, 0.015], key }); break; }
+      case 'pull': { // 押し引きのノブ
+        const c = it.c || '#26262a', inv = it.inv; k.cyl('metal', '#b8b4a8', 0.0095, 0.0115, 0.01, [x, y, 0.004], [PI / 2, 0, 0], 12); const q = new Kit('in'); q.cyl('chrome', '#d8d4c8', 0.0034, 0.0034, 0.09, [0, 0, -0.03], [PI / 2, 0, 0], 10); if (it.big) { q.lathe('gloss', c, [[0, 0.03], [0.014, 0.027], [0.0185, 0.018], [0.0175, 0.007], [0.007, 0]], [0, 0, 0.012], [PI / 2, 0, 0], 18); } else { q.cyl('gloss', c, 0.0135, 0.0125, 0.014, [0, 0, 0.02], [PI / 2, 0, 0], 16); if (it.star) for (let i = 0; i < 8; i++) q.cyl('gloss', c, 0.0036, 0.0036, 0.014, [Math.cos(i * PI / 4) * 0.013, Math.sin(i * PI / 4) * 0.013, 0.02], [PI / 2, 0, 0], 8); } const l = q.build(); G2.add(l); this.text(lab, x, y + 0.026, it.fs); let v = sw[key], st = 0; if (it.prime) { this.primeT = 0; }
+        this.upd.push((s, dt) => { v = damp(v, it.prime ? (this.primeT > 0.35 ? 0 : 1) : sw[key], it.prime ? 14 : 18, dt); l.position.z = (inv ? v : 1 - v) * 0.052; if (it.prime && this.primeT > 0) this.primeT -= dt; }); this.reg(id, G2, it.prime ? 'prime' : it.two ? 'tog' : 'cont', [0.046, 0.05, 0.1], { hp: [0, 0, 0.04], key, inv, push: 1 }); break; }
+      case 'lever': { // 弧をえがくレバー
+        const c = it.c || '#26262a', L = it.len || 0.1; k.box('metal', '#1b1b1e', [0.007, L * 1.35, 0.003], [x, y, 0.001]); k.box('metal', '#8d8a80', [0.016, L * 1.45, 0.002], [x, y, 0.0004]); const q = new Kit('in'); q.box('metal', '#a8a498', [0.005, L, 0.009], [0, L / 2, 0]); if (it.shape === 'bar') q.box('gloss', c, [0.04, 0.016, 0.016], [0, L, 0]); else if (it.shape === 'wheel') q.cyl('rubber', '#2b2b2e', 0.02, 0.02, 0.013, [0, L, 0], [0, 0, PI / 2], 18); else if (it.shape === 'flap') q.box('gloss', c, [0.02, 0.026, 0.01], [0, L, 0]); else if (it.shape === 'star') { q.cyl('gloss', c, 0.0155, 0.0155, 0.016, [0, L, 0], [0, 0, PI / 2], 8); } else q.sph('gloss', c, 0.0155, [0, L, 0], [0.9, 1, 1], 14); const l = q.build(); l.position.z = -L * 0.42; G2.add(l);
+        if (lab) this.text(lab, x, y - L * 0.72 - 0.013, it.fs); if (it.up) this.text(it.up, x, y + L * 0.72 + 0.009, 0.009); let v = sw[key]; const dir = it.rev ? -1 : 1; this.upd.push((s, dt) => { v = damp(v, sw[key], 16, dt); l.rotation.x = PI / 2 - lerp(-0.62, 0.62, v) * dir; }); this.reg(id, G2, it.two ? 'tog' : 'cont', [it.hw || 0.034, L * 1.7, 0.09], { hp: [0, 0, 0.04], key, notch: it.notch, rev: it.rev }); break; }
+      case 'trim': { const q = new Kit('in'), R = 0.045; q.cyl('gloss', '#2b2b30', R, R, 0.022, [0, 0, 0], [0, 0, PI / 2], 30); for (let i = 0; i < 24; i++) q.box('gloss', i ? '#3a3a40' : '#f4ecd2', [0.024, 0.005, 0.006], [0, Math.cos(i / 12 * PI) * R, Math.sin(i / 12 * PI) * R], [-i / 12 * PI, 0, 0]); const l = q.build(); l.position.z = -0.012; G2.add(l); k.box('metal', '#8d8a80', [0.036, 0.092, 0.003], [x, y, 0.001]); this.text(lab, x, y - 0.06, it.fs); this.text('機首下げ', x + 0.044, y + 0.03, 0.0075); this.text('機首上げ', x + 0.044, y - 0.03, 0.0075); const pt = new Kit('in'); pt.box('glow', '#e8843c', [0.012, 0.0025, 0.003], [0, 0, 0.003]); const pm = pt.build(); pm.position.x = 0.024; G2.add(pm); this.upd.push(() => { l.rotation.x = -sw.trim * 6; pm.position.y = -sw.trim * 0.038; }); this.reg(id, G2, 'trim', [0.05, 0.11, 0.06], { hp: [0, 0, 0.02] }); break; }
+      case 'lamp': { const m = new THREE.MeshBasicMaterial({ color: it.c }), b = new THREE.Color(it.c), q = new THREE.Mesh(new THREE.SphereGeometry(it.r || 0.0065, 12, 8), m); q.scale.z = 0.6; q.position.z = 0.003; G2.add(q); k.tor('metal', '#a8a498', (it.r || 0.0065) * 1.15, 0.0016, [x, y, 0.002], [0, 0, 0], 18, 6); if (lab) this.text(lab, x, y - 0.017, it.fs || 0.0085); this.upd.push((s) => { m.color.copy(b).multiplyScalar(it.f(s) ? 2.6 : 0.14); }); break; }
+      case 'gauge': this.gauge(G2, k, it, x, y); break;
+      case 'att': this.attitude(G2, k, it.r || 0.044, x, y); break;
+      case 'hsi': this.heading(G2, k, it.r || 0.044, x, y); break;
+      case 'turn': this.turn(G2, k, it.r || 0.044, x, y); break;
+      case 'radio': this.radio(G2, k, x, y); break;
+      case 'plate': { const L = this.L; L.c.strokeStyle = L.c.fillStyle = L.ink; const w = it.w, h = it.h; L.c.lineWidth = 0.0009 * L.D; L.c.globalAlpha = 0.55; L.c.strokeRect(L.X(x - w / 2), L.Y(y + h / 2), w * L.D, h * L.D); L.c.globalAlpha = 1; if (it.s) { const f = it.fs || 0.0095; L.c.font = `700 ${f * L.D}px ${FONT}`; const q = L.c.measureText(it.s).width / L.D + 0.012; L.c.save(); L.c.globalCompositeOperation = 'destination-out'; L.c.fillRect(L.X(x - q / 2), L.Y(y + h / 2 + f * 0.6), q * L.D, f * 1.2 * L.D); L.c.restore(); this.text(it.s, x, y + h / 2, f); } break; }
+      case 'text': this.text(it.s, x, y, it.fs, it.c); break;
+      case 'photo': { const [cv, c] = canvas(200, 150); const gr = c.createLinearGradient(0, 0, 0, 110); gr.addColorStop(0, '#e8c79a'); gr.addColorStop(1, '#c98f6a'); c.fillStyle = '#f3ead3'; c.fillRect(0, 0, 200, 150); c.fillStyle = gr; c.fillRect(10, 10, 180, 112); c.fillStyle = '#7a5a48'; c.beginPath(); c.moveTo(10, 100); c.lineTo(70, 62); c.lineTo(120, 92); c.lineTo(160, 74); c.lineTo(190, 100); c.lineTo(190, 122); c.lineTo(10, 122); c.fill(); c.fillStyle = '#4a3a38'; for (const [px, s] of [[84, 1], [106, 0.8]]) { c.beginPath(); c.arc(px, 92 - s * 10, 6 * s, 0, 7); c.fill(); c.fillRect(px - 6 * s, 92 - s * 5, 12 * s, 26 * s); } c.font = `14px ${FONT}`; c.fillText('昭和三十四年 夏', 60, 140); const m = new THREE.Mesh(new THREE.PlaneGeometry(0.064, 0.048), mat({ map: tex(cv), air: false, rough: 0.6, flat: false })); m.position.z = 0.002; m.rotation.z = it.a ?? 0.07; m.receiveShadow = true; G2.add(m); break; }
     }
   }
-
-  items(s) {
-    const kmh = Math.abs(s.speed) * 3.6;
-    const spd = (max) => ({ label: 'km/h', text: String(Math.round(kmh)), value: kmh, max });
-    const alt = { label: 'm', text: String(Math.max(0, Math.round(s.alt))), value: s.alt % 1000, max: 1000 };
-    const vario = { label: 'm/s', text: (s.vario >= 0 ? '+' : '') + s.vario.toFixed(1), value: s.vario, max: 6, center: true };
-    switch (this.id) {
-      case 'car': return [spd(140), { label: 'rpm', text: String(Math.round(s.rpm / 100) * 100), value: s.rpm, max: 7000, red: 0.8 }];
-      case 'scooter': return [spd(70)];
-      case 'balloon': return [alt, vario];
-      case 'glider': return [spd(200), vario, alt];
-      case 'jet': return [spd(600), { kind: 'attitude', roll: s.roll, pitch: s.pitch }, alt, { kind: 'compass', value: s.heading }, vario];
-      default: return [spd(this.id === 'biplane' ? 250 : 300), { kind: 'attitude', roll: s.roll, pitch: s.pitch }, alt, { kind: 'compass', value: s.heading }];
-    }
+  bezel(k, R, x, y, c = '#1c1c1f') { k.lathe('gloss', c, [[R * 0.97, 0.001], [R * 1.02, 0.009], [R * 1.1, 0.0095], [R * 1.17, 0.006], [R * 1.19, 0]], [x, y, 0], [PI / 2, 0, 0], 32); for (let i = 0; i < 4; i++) { const a = PI / 4 + i * PI / 2; this.screw(k, x + Math.cos(a) * R * 1.24, y + Math.sin(a) * R * 1.24); } }
+  glass(G2, R) { const m = new THREE.Mesh(new THREE.CircleGeometry(R * 0.98, 28), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.07, envMapIntensity: 2.4, depthWrite: false })); m.position.z = 0.0085; m.renderOrder = 4; G2.add(m); }
+  face(cv, R, G2, z = 0.0012) { const t = tex(cv), m = mat({ map: t, emissiveMap: t, emissive: 0xffffff, ei: 0, air: false, rough: 0.75, flat: false }), q = new THREE.Mesh(new THREE.CircleGeometry(R, 36), m); q.position.z = z; q.receiveShadow = true; G2.add(q); this.faces.push(m); return q; }
+  needle(R, l = 0.82, w = 1, c = '#f4ecd2') { const s = new THREE.Shape(), W = R * 0.045 * w, L = R * l; s.moveTo(-W, -R * 0.2); s.lineTo(W, -R * 0.2); s.lineTo(W * 0.8, L * 0.8); s.lineTo(0, L); s.lineTo(-W * 0.8, L * 0.8); const m = mat({ color: c, emissive: c, ei: 0, air: false, rough: 0.6, flat: false }), q = new THREE.Mesh(new THREE.ShapeGeometry(s), m); q.castShadow = true; m.userData = { nd: 1 }; this.faces.push(m); return q; }
+  gauge(G2, k, it, x, y) {
+    const R = it.r || 0.044, d = G[it.g](this.spec, it.i); if (d.ink) { const o = LUME; this.face(dialInk(d), R, G2); } else this.face(dial(d), R, G2); this.bezel(k, R, x, y);
+    d.n.forEach((n, i) => { const f = n.f || n, q = this.needle(R, n.l || (d.n.length > 1 && i ? 0.76 : 0.84), n.w || 1, d.ink && !n.c ? '#2b2b30' : n.c); q.position.z = 0.0035 + i * 0.0014; G2.add(q); let a = pw(d.pts, 0); const wrap = it.g === 'alt' || it.g === 'clock'; this.upd.push((s, dt) => { let t = pw(d.pts, f(s) || 0); if (wrap) { while (t - a > 180) a += 360; while (a - t > 180) a -= 360; } a = damp(a, t, 11, dt); q.rotation.z = -a * DEG; }); });
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.1, R * 0.12, 0.003, 14), MAT.in.smooth); cap.geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(cap.geometry.attributes.position.count * 3).fill(0.02), 3)); cap.rotation.x = PI / 2; cap.position.z = 0.0068; G2.add(cap); this.glass(G2, R);
   }
-
-  render(renderer, aspect, fov) {
-    if (!this.cur) return;
-    if (this.camera.aspect !== aspect || this.camera.fov !== fov) {
-      this.camera.aspect = aspect;
-      this.camera.fov = fov;
-      this.camera.updateProjectionMatrix();
-    }
-    renderer.render(this.scene, this.camera);
+  attitude(G2, k, R, x, y) { // 人工水平儀:中に本物の球が入っている
+    const [cv, c] = canvas(512, 256); c.fillStyle = '#5d9cc0'; c.fillRect(0, 0, 512, 128); c.fillStyle = '#7a5236'; c.fillRect(0, 128, 512, 128); c.fillStyle = '#f4ecd2'; c.fillRect(0, 126, 512, 4); c.font = `600 9px ${NUM}`; c.textAlign = 'center'; for (let q = 0; q < 8; q++) { const X = q * 64 + 32; for (let p = -40; p <= 40; p += 10) if (p) { const Y = 128 - p / 180 * 256, w = p % 20 ? 7 : 13; c.fillRect(X - w, Y - 0.7, w * 2, 1.4); if (!(p % 20)) { c.fillText(Math.abs(p), X + w + 7, Y + 3); } } }
+    const t = tex(cv), m = mat({ map: t, emissiveMap: t, emissive: 0xffffff, ei: 0, air: false, rough: 0.7, flat: false, side: THREE.FrontSide }), b = new THREE.Mesh(new THREE.SphereGeometry(R * 0.98, 36, 24), m); const roll = new THREE.Group(); roll.position.z = -R * 0.72; b.rotation.order = 'XYZ'; roll.add(b); G2.add(roll); this.faces.push(m);
+    const hole = new THREE.Mesh(new THREE.RingGeometry(R * 0.8, R * 1.0, 36), mat({ color: '#1a1a1d', air: false, rough: 0.8, flat: false })); hole.position.z = 0.004; G2.add(hole); const q = new Kit('in'); q.box('glow', '#f0a03c', [R * 0.5, 0.0016, 0.001], [-R * 0.45, 0, 0.0065]); q.box('glow', '#f0a03c', [R * 0.5, 0.0016, 0.001], [R * 0.45, 0, 0.0065]); q.sph('glow', '#f0a03c', 0.0015, [0, 0, 0.0065], 1, 6); q.add('glow', '#f0a03c', new THREE.CircleGeometry(0.004, 3), [0, R * 0.77, 0.0065], [0, 0, -PI / 2]); for (const a of [-60, -30, -20, -10, 0, 10, 20, 30, 60]) q.box('glow', '#d8d4c0', [0.001, a % 30 ? 0.003 : 0.005, 0.0008], [Math.sin(a * DEG) * R * 0.88, Math.cos(a * DEG) * R * 0.88, 0.0045], [0, 0, -a * DEG]); G2.add(q.build()); this.bezel(k, R, x, y); this.glass(G2, R);
+    let P = 0.5, B = 0.9; this.upd.push((s, dt) => { const ok = clamp((s.gyro - 0.25) * 2.2), wob = (1 - ok); P = damp(P, lerp(0.42, s.pitch, ok) + wob * Math.sin(s.t * 1.7) * 0.05 * s.gyro, 14, dt); B = damp(B, lerp(0.7, s.bank, ok) + wob * Math.sin(s.t * 1.1) * 0.15 * s.gyro, 14, dt); roll.rotation.z = B; b.rotation.set(P, -PI / 2 + PI / 8 * 0 + 0.19635 * 0 + PI / 8, 0); });
   }
+  heading(G2, k, R, x, y) {
+    const c = dial({ t: '', pts: [[0, 0], [360, 360]], maj: 30, min: 10, skip: [0, 90, 180, 270, 360], fmt: (v) => v / 10, draw: (g, r, P) => { g.font = `700 ${r * 0.32}px ${FONT}`; [['北', 0], ['東', 90], ['南', 180], ['西', 270]].forEach(([s, a]) => { const [X, Y] = P(a, 0.62); g.save(); g.translate(X, Y); g.rotate(a * DEG); g.fillStyle = a ? LUME : '#f0a03c'; g.fillText(s, 0, 0); g.restore(); }); } }); const f = this.face(c, R, G2); const q = new Kit('in'); q.box('glow', '#f0a03c', [0.0012, R * 0.9, 0.001], [0, 0, 0.005]); q.box('glow', '#f0a03c', [R * 0.5, 0.0014, 0.001], [0, R * 0.08, 0.005]); q.box('glow', '#f0a03c', [R * 0.22, 0.0012, 0.001], [0, -R * 0.34, 0.005]); q.add('glow', '#f4ecd2', new THREE.CircleGeometry(0.0045, 3), [0, R * 0.92, 0.0052], [0, 0, -PI / 2]); G2.add(q.build()); this.bezel(k, R, x, y); this.glass(G2, R); this.upd.push((s) => { f.rotation.z = s.heading * DEG; });
+  }
+  turn(G2, k, R, x, y) {
+    const c = dial({ t: '旋回', u: '', ty: 0.45, pts: [[-1, -90], [1, 90]], maj: 5, lab: 9, skip: [-1], draw: (g, r) => { g.font = `600 ${r * 0.13}px ${FONT}`; g.fillText('左', r * 0.3, r * 1.28); g.fillText('右', r * 1.7, r * 1.28); g.strokeStyle = LUME; g.lineWidth = r * 0.03; for (const s of [-1, 1]) { g.beginPath(); g.moveTo(r + s * r * 0.86, r); g.lineTo(r + s * r * 0.7, r); g.moveTo(r + s * r * 0.83, r * 1.23); g.lineTo(r + s * r * 0.68, r * 1.18); g.stroke(); } g.fillStyle = '#e9e2c8'; g.beginPath(); g.roundRect(r * 0.55, r * 1.42, r * 0.9, r * 0.2, r * 0.1); g.fill(); g.fillStyle = '#222'; g.fillRect(r * 0.86, r * 1.42, r * 0.02, r * 0.2); g.fillRect(r * 1.12, r * 1.42, r * 0.02, r * 0.2); } }); this.face(c, R, G2); const q = new Kit('in'); q.box('glow', '#f4ecd2', [R * 1.3, 0.0018, 0.001], [0, 0, 0]); q.box('glow', '#f4ecd2', [0.0018, R * 0.26, 0.001], [0, R * 0.1, 0]); q.sph('glow', '#f4ecd2', R * 0.09, [0, 0, 0], [1, 1, 0.3], 10); const a = q.build(); a.position.z = 0.004; G2.add(a); const b = new THREE.Mesh(new THREE.SphereGeometry(R * 0.085, 12, 8), new THREE.MeshStandardMaterial({ color: 0x161618, roughness: 0.2 })); b.position.set(0, -R * 0.52, 0.003); G2.add(b); this.bezel(k, R, x, y); this.glass(G2, R);
+    let r = 0, bl = 0; this.upd.push((s, dt) => { const yr = s.onG ? -s.w.y : 9.81 * Math.tan(clamp(s.bank, -1.2, 1.2)) / Math.max(15, s.V || 15); r = damp(r, clamp(yr * 7, -0.9, 0.9) * (s.bus || s.spec.noElec ? 1 : 0), 5, dt); a.rotation.z = -r; bl = damp(bl, clamp(s.beta * 3.2 + (s.onG ? s.bank * 2 : 0), -1, 1), 4, dt); b.position.x = bl * R * 0.36; });
+  }
+  radio(G2, k, x, y) { // 真空管ラジオ
+    const W = 0.2, H = 0.1; k.box('wood', '#7a4a30', [W, H, 0.03], [x, y, 0.012]); k.box('brass', '#c9a24a', [W * 0.94, 0.002, 0.002], [x, y - 0.002, 0.028]); k.box('cloth', '#a88a5a', [W * 0.3, H * 0.76, 0.002], [x - W * 0.31, y, 0.0275]); for (let i = 0; i < 6; i++) k.box('brass', '#b08a44', [W * 0.3, 0.0016, 0.003], [x - W * 0.31, y - 0.03 + i * 0.012, 0.0285]);
+    const [cv, c] = canvas(420, 150); const g = c.createLinearGradient(0, 0, 0, 150); g.addColorStop(0, '#f8e3b0'); g.addColorStop(1, '#e2b56a'); c.fillStyle = g; c.fillRect(0, 0, 420, 150); c.fillStyle = '#4a2f22'; c.font = `700 25px ${FONT}`; c.textAlign = 'center'; STATIONS.forEach((s) => { const X = 20 + s.f * 380; c.fillRect(X - 1, 60, 2, 26); c.fillText(s.s, X, 44); }); c.font = `600 19px ${NUM}`; for (let i = 0; i <= 10; i++) { c.fillRect(20 + i * 38, 88, 1.5, i % 2 ? 9 : 16); if (!(i % 2)) c.fillText(530 + i * 107, 20 + i * 38 + (i === 0 ? 12 : i === 10 ? -14 : 0), 124); }
+    const t = tex(cv), m = new THREE.Mesh(new THREE.PlaneGeometry(0.118, 0.042), mat({ map: t, emissiveMap: t, emissive: 0xffffff, ei: 0, air: false, rough: 0.5, flat: false })); m.position.set(0.035, 0.022, 0.0282); G2.add(m); const nd = new THREE.Mesh(new THREE.BoxGeometry(0.0014, 0.038, 0.001), new THREE.MeshBasicMaterial({ color: 0xc8301c })); nd.position.set(0, 0.022, 0.029); G2.add(nd); let gl = 0; this.upd.push((s, dt) => { const on = this.radioOn(); gl = damp(gl, on ? 1 : 0, 2.5, dt); m.material.emissiveIntensity = gl * 0.75; nd.position.x = 0.035 + (s.sw.freq - 0.5) * 0.107; });
+    const sub = new THREE.Group(); sub.position.set(0, 0, 0.027); G2.add(sub); const kk = new Kit('in'); const sv = this.L; this.L = { ...sv, X: (q) => sv.X(q + x), Y: (q) => sv.Y(q + y) }; this.item(sub, kk, { t: 'knob', id: 'vol', x: 0.0, y: -0.024, r: 0.012, l: '', c: '#e8dcc0' }); this.item(sub, kk, { t: 'knob', id: 'freq', x: 0.075, y: -0.024, r: 0.0155, l: '', c: '#e8dcc0', turn: 12, sens: 0.22 }); this.item(sub, kk, { t: 'btn', id: 'rad', x: 0.036, y: -0.026, l: '', c: '#8a3a2a', latch: 1 }); sub.add(kk.build()); this.L = sv;
+  }
+  radioOn() { const s = this.S; return s.sw.rad && (s.spec.noElec || s.bus > 0); }
+  // 操縦桿・ペダル
+  yoke(x, y, z, style, c = '#2b2b30') {
+    const g = new THREE.Group(); g.position.set(x, y, z); this.body.add(g); const q = new Kit('in'); let hub;
+    if (style === 'stick') { q.cyl('metal', '#5a5c62', 0.011, 0.014, 0.42, [0, 0.21, 0]); q.lathe('leather', '#3a2a22', [[0.013, 0], [0.018, 0.02], [0.0165, 0.06], [0.019, 0.1], [0.015, 0.125], [0, 0.13]], [0, 0.4, 0], [0, 0, 0], 14); q.cyl('gloss', '#b8382a', 0.006, 0.006, 0.008, [0, 0.532, 0.004]); q.lathe('leather', '#4a3a30', [[0.05, 0], [0.035, 0.03], [0.016, 0.07]], [0, -0.005, 0], [0, 0, 0], 12); hub = q.build(); g.add(hub); this.upd.push((s) => { hub.rotation.set(s.st.el * 0.24, 0, -s.st.ai * 0.26); }); }
+    else { q.cyl('chrome', '#c8c4b8', 0.011, 0.011, 0.5, [0, 0, -0.25], [PI / 2, 0, 0], 12); const w = new Kit('in'); w.cyl('gloss', c, 0.03, 0.034, 0.022, [0, 0, 0], [PI / 2, 0, 0], 20); w.cyl('brass', '#c9a24a', 0.015, 0.015, 0.003, [0, 0, 0.012], [PI / 2, 0, 0], 16); for (const s of [-1, 1]) { w.rod('gloss', c, [s * 0.02, 0, 0], [s * 0.115, -0.012, 0.004], 0.0095, 8); w.rod('leather', '#5a3a28', [s * 0.115, -0.02, 0.004], [s * 0.128, 0.062, 0.006], 0.0125, 10); w.sph('leather', '#5a3a28', 0.013, [s * 0.129, 0.066, 0.006], 1, 10); } const wh = w.build(); hub = q.build(); hub.add(wh); g.add(hub); this.upd.push((s) => { hub.position.z = s.st.el * 0.07; wh.rotation.z = -s.st.ai * 1.0; }); }
+    this.yk = g; this.reg('yoke', g, 'yoke', style === 'stick' ? [0.05, 0.14, 0.05] : [0.3, 0.12, 0.05], { hp: style === 'stick' ? [0, 0.46, 0] : [0, 0.02, 0] });
+    this.yokeStyle = style;
+  }
+  pedals(y, z) { for (const s of [-1, 1]) { const q = new Kit('in'); q.box('metal', '#6a6c72', [0.09, 0.13, 0.012], [0, 0, 0], [-0.5, 0, 0]); for (let i = 0; i < 4; i++) q.box('rubber', '#2b2b2e', [0.085, 0.012, 0.01], [0, -0.045 + i * 0.03, 0.012 - i * 0.004 + 0.02 - 0.02], [-0.5, 0, 0]); q.rod('metal', '#888', [0, -0.06, 0], [0, -0.2, -0.12], 0.008); const m = q.build(); m.position.set(s * 0.13, y, z); this.body.add(m); this.upd.push((st) => { m.position.z = z - s * st.st.ru * 0.06 ; }); } }
+  charm(x, y, z) { // お守り。機体のゆれで、ぶらぶらする
+    const g = new THREE.Group(); g.position.set(x, y, z); this.body.add(g); const q = new Kit('in'); q.rod('cloth', '#f0e6cc', [0, 0, 0], [0, -0.055, 0], 0.0014, 5); q.box('cloth', '#b8382a', [0.026, 0.04, 0.005], [0, -0.078, 0]); q.box('cloth', '#e8b84a', [0.011, 0.026, 0.0056], [0, -0.079, 0]); q.box('cloth', '#b8382a', [0.018, 0.008, 0.0045], [0, -0.056, 0]); q.sph('brass', '#d9b45a', 0.0055, [0.004, -0.106, 0], 1, 10); g.add(q.build()); let a = 0, b = 0, va = 0, vb = 0; const pv = new V3(), ac = new V3(), iq = new THREE.Quaternion(); this.upd.push((s, dt) => { if (dt <= 0) return; ac.copy(s.vel).sub(pv).divideScalar(Math.max(dt, 0.004)).clampLength(0, 25); pv.copy(s.vel); ac.y += 9.81; ac.applyQuaternion(iq.copy(s.q).invert()); const ta = Math.atan2(-ac.x, Math.max(2, ac.y)), tb = Math.atan2(ac.z, Math.max(2, ac.y)); const n = Math.min(4, Math.ceil(dt / 0.01)), h = Math.min(dt, 0.05) / n; for (let i = 0; i < n; i++) { va += ((ta - a) * 70 - va * 1.1) * h; vb += ((tb - b) * 70 - vb * 1.1) * h; a += va * h; b += vb * h; } a = clamp(a, -1.3, 1.3); b = clamp(b, -1.3, 1.3); g.rotation.set(b, 0, -a); }); this.reg('charm', g, 'none', [0.04, 0.12, 0.03], { hp: [0, -0.06, 0] });
+  }
+  compass(x, y, z) { // 水平に浮かぶ磁石
+    const [c, g] = canvas(1024, 64); g.fillStyle = '#17171a'; g.fillRect(0, 0, 1024, 64); g.fillStyle = LUME; g.textAlign = 'center'; for (let i = 0; i < 72; i++) { const X = i / 72 * 1024; g.fillRect(X - 1, i % 2 ? 48 : 38, 2, 30); } g.font = `700 34px ${FONT}`; for (let i = 0; i < 12; i++) { const X = i / 12 * 1024 + (i === 0 ? 0 : 0), s = { 0: '北', 3: '東', 6: '南', 9: '西' }[i] || i * 3; g.fillText(s, X, 32); if (!i) g.fillText(s, 1024, 32); } const t = tex(c); t.wrapS = THREE.RepeatWrapping; const G2 = new THREE.Group(); G2.position.set(x, y, z); this.body.add(G2); const m = mat({ map: t, emissiveMap: t, emissive: 0xffffff, ei: 0, air: false, flat: false, rough: 0.6 }), d = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.017, 28, 1, true), m); this.faces.push(m); G2.add(d); const q = new Kit('in'); q.box('gloss', '#222226', [0.062, 0.016, 0.052], [0, 0.021, 0]); q.box('gloss', '#222226', [0.062, 0.014, 0.052], [0, -0.019, 0]); for (const s of [-1, 1]) q.box('gloss', '#222226', [0.008, 0.05, 0.052], [s * 0.028, 0, 0]); q.box('glow', '#f0a03c', [0.0012, 0.022, 0.001], [0, 0, 0.0245]); G2.add(q.build()); let h = null, v = 0; this.upd.push((s, dt) => { const H = s.heading * DEG; if (h === null) h = H; let e = H - h; e = Math.atan2(Math.sin(e), Math.cos(e)); v += (e * 9 - v * 2.4) * Math.min(dt, 0.05); h += v * Math.min(dt, 0.05); d.rotation.set(-s.pitch * 0.7, -h + PI, s.bank * 0.7, 'XZY'); });
+  }
+  kneeboard(x, y, z) { if (!this.chart) return; const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.set(-0.95, 0, 0.12); this.body.add(g); const q = new Kit('in'); q.box('wood', '#8a6440', [0.18, 0.21, 0.006], [0, 0, -0.004]); q.box('metal', '#b8b4a8', [0.07, 0.018, 0.01], [0, 0.1, 0.004]); g.add(q.build()); const m = new THREE.Mesh(new THREE.PlaneGeometry(0.165, 0.165), mat({ map: this.chart, air: false, rough: 0.9, flat: false })); m.position.set(0, -0.008, 0.001); m.receiveShadow = true; g.add(m); const a = new THREE.Mesh(new THREE.CircleGeometry(0.0055, 3), new THREE.MeshBasicMaterial({ color: 0xc8301c, side: THREE.DoubleSide })); a.position.z = 0.0025; g.add(a); this.upd.push((s) => { a.position.x = clamp(s.pos.x / 16000, -0.5, 0.5) * 0.165; a.position.y = -0.008 - clamp(s.pos.z / 16000, -0.5, 0.5) * 0.165; a.rotation.z = -s.heading * DEG + PI / 2; }); }
+  // ---------- 毎コマ ----------
+  update(dt, q, env, opt) {
+    this.t += dt; for (const f of this.upd) f(this.S, dt);
+    const iq = q.clone().invert(); this.sun.position.copy(env.sunDir).applyQuaternion(iq).multiplyScalar(8).add(this.eye); this.sun.target.position.copy(this.eye).add(new V3(0, -0.25, -0.3)); this.sun.color.copy(env.sunCol); this.sun.intensity = env.sunI * 0.85; this.hemi.color.copy(env.hemi); this.hemi.groundColor.copy(env.ground); this.hemi.intensity = env.hemiI * (this.spec.open || this.spec.balloon || this.spec.canopy || this.spec.glider ? 1.0 : 0.86); const up = new V3(0, 1, 0).applyQuaternion(iq); this.hemi.position.copy(up);
+    this.scene.environment = env.map; this.scene.environmentIntensity = 0.5; this.scene.environmentRotation.setFromQuaternion(iq);
+    const pw = this.S.bus > 0 || this.spec.noElec, k = env.night * (pw ? this.S.sw.plight : 0.12); this.lamp.intensity = pw ? this.S.sw.plight * (0.03 + env.night * 0.16) : 0; for (const m of this.faces) m.emissiveIntensity = k * (m.userData.nd ? 0.7 : 0.55) + env.night * 0.05;
+    const tg = opt.target && this.ctrl[opt.target]; this.mark(this.ring, tg, 1.15 + Math.sin(this.t * 5) * 0.12); this.mark(this.hov, opt.hover && this.ctrl[opt.hover] && opt.hover !== opt.target ? this.ctrl[opt.hover] : null, 1);
+  }
+  mark(m, c, s) { m.visible = !!c && c.g.visible; if (!m.visible) return; c.hit.getWorldPosition(m.position); this.root.worldToLocal(m.position); m.quaternion.copy(this.camQ || m.quaternion); m.scale.setScalar(c.r * s); }
+  dispose() { this.scene.traverse((o) => { o.geometry?.dispose(); if (o.material && !Object.values(MAT.in).includes(o.material)) { o.material.map?.dispose(); o.material.dispose(); } }); this.sun.shadow.map?.dispose(); }
 }
+function dialInk(d) { const o = { ...d }; const c = dial(o); const g = c.getContext('2d'), px = c.width; g.globalCompositeOperation = 'difference'; g.fillStyle = '#fff'; g.globalCompositeOperation = 'source-over'; const R = px / 2; g.fillStyle = '#efe6cc'; g.fillRect(0, 0, px, px); g.fillStyle = g.strokeStyle = '#2b2b30'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 ${px * 0.13}px ${NUM}`; for (let i = 1; i <= 12; i++) { const a = i * 30 * DEG; g.fillText(i, R + Math.sin(a) * R * 0.7, R - Math.cos(a) * R * 0.7); } for (let i = 0; i < 60; i++) { const a = i * 6 * DEG, l = i % 5 ? 0.05 : 0.1; g.lineWidth = i % 5 ? 1.5 : 4; g.beginPath(); g.moveTo(R + Math.sin(a) * R * 0.94, R - Math.cos(a) * R * 0.94); g.lineTo(R + Math.sin(a) * R * (0.94 - l), R - Math.cos(a) * R * (0.94 - l)); g.stroke(); } g.font = `500 ${px * 0.07}px ${FONT}`; g.fillText('日和時計店', R, R * 0.68); return c; }
+export const STATIONS = [{ f: 0.08, s: 'オルゴール' }, { f: 0.34, s: '喫茶' }, { f: 0.6, s: '南風' }, { f: 0.82, s: '夜汽車' }, { f: 0.97, s: '?' }];
+
+// ---------- 室内のつくり ----------
+const cabin = (o, { w, top, bot, front, col, trim, door = 1, nose = 0.27, seat = '#8a4f36', pil = '#e8dfc8' }) => { // 屋根のある操縦席
+  const k = new Kit('in'); k.box('cloth', pil, [w * 2, 0.03, 1.5], [0, top, 0.45]); for (const s of [-1, 1]) {
+    k.box('leather', trim, [0.03, 0.42, 1.5], [s * w, -0.44, -0.05]); k.box('leather', '#4a3428', [0.06, 0.035, 1.5], [s * (w - 0.012), -0.225, -0.05]); k.rod('matte', pil, [s * w, -0.22, front + 0.02], [s * (w - 0.05), top, front + 0.36], 0.02, 8); k.rod('matte', pil, [s * w, -0.22, 0.42], [s * w, top, 0.4], 0.026, 8); k.box('matte', pil, [0.03, 0.03, 1.3], [s * w, top - 0.01, 0]); k.box('chrome', '#d8d4c8', [0.012, 0.016, 0.1], [s * (w - 0.03), -0.3, -0.1]); k.cyl('chrome', '#d8d4c8', 0.018, 0.018, 0.01, [s * (w - 0.025), -0.42, -0.28], [0, 0, PI / 2], 14); k.rod('chrome', '#d8d4c8', [s * (w - 0.03), -0.42, -0.28], [s * (w - 0.04), -0.38, -0.23], 0.004, 6); for (let i = 0; i < 9; i++) k.sph('brass', '#b08a44', 0.0045, [s * (w - 0.016), -0.27, -0.7 + i * 0.16], 1, 6);
+  }
+  k.box('matte', pil, [w * 2, 0.03, 0.04], [0, top, front + 0.36]); k.box('rubber', '#3b342f', [w * 2, 0.02, 2.6], [0, bot, -0.3]); for (const s of [-1, 1]) k.box('cloth', trim, [0.03, -0.6 - bot, 2.4], [s * w, (bot - 0.6) / 2, -0.35]); k.box('metal', '#4a4d50', [w * 2, -0.1 - bot, 0.02], [0, (bot - 0.1) / 2, front - 0.5]); // 計器盤のひさし
+  k.loft('leather', '#3a2a22', [[-0.02, 0, w * 2, 0.04, 6], [0.05, 0.004, w * 2, 0.036, 6], [0.075, 0, w * 2, 0.022, 4]], 18, [0, -0.108, front + 0.0]); k.box('matte', '#2b2624', [w * 2, 0.01, 0.3], [0, -0.14, front - 0.13]);
+  k.loft('leather', seat, [[0.1, 0, 0.46, 0.09, 3], [0.55, 0, 0.5, 0.1, 3]], 12, [0, -0.72, -0.1]); o.body.add(k.build());
+};
+const stdSix = (x0, y0, d = 0.112, r = 0.044) => [{ t: 'gauge', g: 'asi', x: x0 - d, y: y0 + d / 2, r }, { t: 'att', x: x0, y: y0 + d / 2, r }, { t: 'gauge', g: 'alt', x: x0 + d, y: y0 + d / 2, r }, { t: 'turn', x: x0 - d, y: y0 - d / 2, r }, { t: 'hsi', x: x0, y: y0 - d / 2, r }, { t: 'gauge', g: 'vsi', x: x0 + d, y: y0 - d / 2, r }];
+const togs = (list, x, y, d = 0.049) => list.map((q, i) => ({ t: 'tog', id: q[0], l: q[1], c: q[2], red: q[3], x: x + i * d, y }));
+const small = (list, x, y, d = 0.078, r = 0.029) => list.map((g, i) => ({ t: 'gauge', g, x: x + i * d, y, r }));
+
+const LAYOUT = {
+  hibari(sp) {
+    cabin(this, { w: 0.58, top: 0.37, bot: -0.95, front: -0.74, trim: '#8a5a40' });
+    this.surface({ p: [0, -0.345, -0.72], r: [-0.12, 0, 0], w: 1.14, h: 0.43, col: '#5c625c', items: [...stdSix(-0.1, 0.095),
+      { t: 'gauge', g: 'clock', x: -0.335, y: 0.155, r: 0.03 }, { t: 'photo', x: -0.46, y: 0.15 }, { t: 'gauge', g: 'vac', x: -0.335, y: 0.072, r: 0.026 }, { t: 'knob', id: 'baro', x: 0.03 + 0.045, y: 0.02 + 0.07, r: 0.006, l: '' },
+      { t: 'gauge', g: 'rpm', x: 0.145, y: 0.15, r: 0.047 }, ...small(['oilT', 'oilP'], 0.255, 0.165, 0.074, 0.028), ...small(['fuel', 'amp'], 0.255, 0.09, 0.074, 0.028), { t: 'gauge', g: 'cht', x: 0.415, y: 0.165, r: 0.028 }, { t: 'gauge', g: 'flapG', x: 0.415, y: 0.09, r: 0.028 },
+      { t: 'radio', x: 0.375, y: -0.012 }, { t: 'text', s: '「つばさは心、エンジンは勇気」', x: -0.44, y: 0.105, fs: 0.0085 },
+      { t: 'rot', id: 'mag', x: -0.49, y: -0.04, pos: ['切', '右', '左', '両', '始'], a0: -90, a1: 72, r: 0.02, spring: 1, c: '#7a2f22' }, { t: 'plate', x: -0.302, y: -0.063, w: 0.3, h: 0.098, s: '電 気' }, ...togs([['bat', '主電源', '#c8402c', 1], ['alt', '発電機'], ['bcn', '点滅灯'], ['nav', '航空灯'], ['ldg', '着陸灯'], ['pitot', 'ピトー']], -0.427, -0.058),
+      { t: 'pull', id: 'prime', prime: 1, x: -0.49, y: -0.135, l: 'プライマー' }, { t: 'pull', id: 'cheat', inv: 1, x: 0.0, y: -0.12, l: '気化器温', c: '#4a4a50' }, { t: 'pull', id: 'thr', big: 1, x: 0.075, y: -0.12, l: 'スロットル', c: '#1c1c1f' }, { t: 'pull', id: 'mix', star: 1, x: 0.15, y: -0.12, l: '混合気', c: '#b8382a' }, { t: 'plate', x: 0.075, y: -0.125, w: 0.235, h: 0.105, s: '動 力' },
+      { t: 'lever', id: 'flap', x: 0.29, y: -0.14, len: 0.075, shape: 'flap', c: '#e8e0cc', l: 'フラップ', rev: 1, notch: 4 }, { t: 'tog', id: 'ap', x: 0.38, y: -0.13, l: '自動操縦' }, { t: 'knob', id: 'plight', x: 0.445, y: -0.128, l: '計器灯' }, { t: 'tog', id: 'brake', x: 0.505, y: -0.13, l: '駐機ブレーキ', fs: 0.0085, c: '#e08a3c' }] });
+    this.surface({ p: [0, -0.665, -0.56], r: [-0.85, 0, 0], w: 0.3, h: 0.2, col: '#4c504c', items: [{ t: 'rot', id: 'fuel', x: -0.07, y: 0.01, pos: ['切', '左', '右', '両方'], a0: 180, a1: 450, r: 0.028, c: '#b8382a', l: '' }, { t: 'text', s: '燃料コック', x: -0.07, y: -0.074 }, { t: 'trim', id: 'trim', x: 0.065, y: 0.01 }] });
+    this.yoke(-0.1, -0.37, -0.42, 'yoke'); this.pedals(-0.86, -0.95); this.compass(0, 0.24, -0.55); this.charm(0.2, 0.34, -0.42); this.kneeboard(0.33, -0.6, -0.22);
+  },
+  tonbo(sp) {
+    const k = new Kit('in'), c = '#7a5236'; for (const s of [-1, 1]) { k.box('wood', c, [0.03, 0.72, 1.7], [s * 0.43, -0.57, -0.2]); for (const z of [-0.45, 0.05]) k.box('wood', '#a5794f', [0.03, 0.5, 0.03], [s * 0.41, -0.45, z]); k.rod('metal', '#8b9096', [s * 0.405, -0.3, -0.6], [s * 0.405, -0.62, 0.3], 0.004, 5); } k.box('wood', '#6b4a35', [0.86, 0.02, 1.9], [0, -0.92, -0.25]); k.box('metal', '#4a4d50', [0.86, 0.75, 0.02], [0, -0.55, -1.12]);
+    k.tor('leather', '#6a3f2a', 0.4, 0.034, [0, -0.19, -0.17], [PI / 2, 0, 0], 30, 10); k.add('paint', '#a8432f', new THREE.RingGeometry(0.41, 0.56, 30), [0, -0.2, -0.17], [-PI / 2, 0, 0]); k.loft('metal', '#5a4a40', [[-1.1, -0.34, 0.95, 0.34, 2.4], [-0.62, -0.3, 0.98, 0.36, 2.6]], 18); // 小さな風よけ
+    k.rod('metal', '#4a4a50', [-0.2, -0.13, -0.6], [-0.13, 0.1, -0.52], 0.006); k.rod('metal', '#4a4a50', [0.2, -0.13, -0.6], [0.13, 0.1, -0.52], 0.006); k.rod('metal', '#4a4a50', [-0.13, 0.1, -0.52], [0.13, 0.1, -0.52], 0.006); k.loft('leather', '#7a4a30', [[0.1, 0, 0.42, 0.09, 3], [0.5, 0, 0.46, 0.1, 3]], 12, [0, -0.7, -0.1]); const g = k.build(); const gl = new THREE.Mesh(new THREE.PlaneGeometry(0.33, 0.24), MAT.in.glass); gl.position.set(0, -0.015, -0.56); gl.rotation.x = -0.33; g.add(gl); this.body.add(g);
+    this.surface({ p: [0, -0.38, -0.55], r: [-0.14, 0, 0], w: 0.84, h: 0.34, m: 'wood', col: '#8a5a36', items: [{ t: 'gauge', g: 'asi', x: -0.13, y: 0.095, r: 0.043 }, { t: 'gauge', g: 'alt', x: 0.13, y: 0.095, r: 0.043 }, { t: 'turn', x: 0, y: 0.095, r: 0.043 }, { t: 'gauge', g: 'rpm', x: 0.255, y: 0.095, r: 0.047 }, { t: 'gauge', g: 'clock', x: -0.25, y: 0.1, r: 0.033 }, ...small(['oilP', 'oilT'], 0.225, -0.005, 0.076, 0.029), { t: 'gauge', g: 'cht', x: 0.375, y: -0.005, r: 0.028 }, { t: 'gauge', g: 'fuel', x: 0.365, y: 0.085, r: 0.031 }, { t: 'gauge', g: 'vsi', x: -0.13, y: -0.012, r: 0.036 }, { t: 'hsi', x: 0, y: -0.012, r: 0.043 }, { t: 'photo', x: -0.355, y: 0.115, a: -0.08 },
+      { t: 'rot', id: 'mag', x: -0.35, y: 0.025, pos: ['切', '右', '左', '両'], a0: -70, a1: 70, r: 0.02, c: '#b08a44' }, { t: 'pull', id: 'prime', prime: 1, x: -0.255, y: 0.02, l: 'プライマー' }, { t: 'btn', id: 'iner', x: -0.36, y: -0.075, l: 'はずみ車', c: '#c9a24a' }, { t: 'btn', id: 'eng', x: -0.29, y: -0.075, l: '接続', c: '#b8382a' }, { t: 'pull', id: 'cheat', inv: 1, x: -0.225, y: -0.07, l: '気化器温' }, { t: 'pull', id: 'cowl', x: 0.075, y: -0.09, inv: 1, l: 'カウル開', c: '#8a6440' }, { t: 'tog', id: 'brake', x: 0.155, y: -0.1, l: '駐機ブレーキ', fs: 0.0085 }, { t: 'radio', x: 0.31, y: -0.105 }] });
+    this.surface({ p: [-0.375, -0.42, -0.2], r: [-PI / 2 + 0.25, 0, 0.0], w: 0.12, h: 0.34, m: 'metal', col: '#6a6258', items: [{ t: 'lever', id: 'thr', x: -0.026, y: 0.055, len: 0.11, c: '#1c1c1f', l: '出力' }, { t: 'lever', id: 'mix', x: 0.026, y: 0.055, len: 0.095, c: '#b8382a', l: '混合', shape: 'star' }, { t: 'trim', id: 'trim', x: -0.012, y: -0.09 }] });
+    this.surface({ p: [0.36, -0.46, -0.24], r: [-PI / 2 + 0.35, 0, 0], w: 0.11, h: 0.14, m: 'metal', col: '#6a6258', items: [{ t: 'rot', id: 'fuel', x: 0, y: 0.008, pos: ['切', '左', '右', '両'], a0: -90, a1: 90, r: 0.023, c: '#b8382a', l: '燃料' }] });
+    this.yoke(0, -0.92, -0.26, 'stick'); this.pedals(-0.84, -0.72); this.charm(-0.17, -0.09, -0.52);
+  },
+  kamome(sp) {
+    const k = new Kit('in'); for (const s of [-1, 1]) { k.box('wood', '#c2945e', [0.02, 0.34, 1.7], [s * 0.3, -0.42, -0.2]); k.box('wood', '#a5794f', [0.035, 0.028, 1.9], [s * 0.3, -0.24, -0.25]); for (const z of [-0.75, -0.3, 0.15]) k.box('wood', '#8a6440', [0.026, 0.36, 0.02], [s * 0.292, -0.42, z]); } k.box('wood', '#a5794f', [0.62, 0.015, 2.4], [0, -0.66, -0.4]); for (const s of [-1, 1]) k.box('wood', '#8a6440', [0.02, 0.12, 2.2], [s * 0.3, -0.62, -0.4]); k.box('wood', '#8a6440', [0.6, 0.44, 0.02], [0, -0.44, -1.05]); k.loft('cloth', '#b8604a', [[0, 0, 0.42, 0.07, 3], [0.42, 0.03, 0.46, 0.09, 3]], 12, [0, -0.56, -0.05]);
+    const arch = (z, R, h) => { for (let i = 0; i < 12; i++) { const a = i / 12 * PI, b = (i + 1) / 12 * PI; k.rod('metal', '#e8e2d2', [Math.cos(a) * R, -0.235 + Math.sin(a) * h, z], [Math.cos(b) * R, -0.235 + Math.sin(b) * h, z], 0.0085, 6); } }; arch(0.28, 0.3, 0.46); arch(-0.56, 0.295, 0.33); this.body.add(k.build()); const gl = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 10, 0, PI * 2, 0, PI / 2), MAT.in.glass); gl.scale.set(0.31, 0.47, 1.0); gl.position.set(0, -0.235, -0.2); this.body.add(gl);
+    this.surface({ p: [0, -0.355, -0.63], r: [-0.18, 0, 0], w: 0.5, h: 0.27, m: 'wood', col: '#a06a3e', items: [{ t: 'gauge', g: 'asi', x: -0.105, y: 0.062, r: 0.041 }, { t: 'gauge', g: 'vario', x: 0, y: 0.062, r: 0.045 }, { t: 'gauge', g: 'alt', x: 0.105, y: 0.062, r: 0.041 }, { t: 'att', x: -0.107, y: -0.045, r: 0.036 }, { t: 'turn', x: -0.012, y: -0.045, r: 0.036 }, { t: 'gauge', g: 'gm', x: 0.2, y: 0.075, r: 0.028 }, { t: 'tog', id: 'bat', x: -0.205, y: 0.075, l: '電池', c: '#c8402c' }, { t: 'btn', id: 'ready', x: -0.205, y: 0.005, l: '出発の合図', c: '#4f8a4a' }, { t: 'pull', id: 'hook', two: 1, x: -0.205, y: -0.07, l: '曳航索', c: '#e8b84a', star: 1 }, { t: 'radio', x: 0.165, y: -0.06 }] });
+    this.surface({ p: [-0.27, -0.4, -0.22], r: [-PI / 2 + 0.3, 0, 0], w: 0.1, h: 0.36, m: 'wood', col: '#8a6440', items: [{ t: 'lever', id: 'spoil', x: 0.012, y: 0.085, len: 0.1, c: '#3f7d9a', shape: 'bar', l: 'エアブレーキ', fs: 0.01, rev: 1 }, { t: 'trim', id: 'trim', x: -0.012, y: -0.075 }] });
+    this.surface({ p: [0.27, -0.4, -0.25], r: [-PI / 2 + 0.3, 0, 0], w: 0.09, h: 0.2, m: 'wood', col: '#8a6440', items: [{ t: 'tog', id: 'canopy', x: 0, y: 0.05, l: '小窓' }, { t: 'tog', id: 'brake', x: 0, y: -0.04, l: '車輪止め' }] });
+    this.yoke(0, -0.66, -0.28, 'stick'); this.yk.scale.y = 0.72; this.charm(0, 0.085, -0.56); this.compass(0.0, -0.185, -0.6);
+    const yq = new Kit('in'); yq.rod('cloth', '#c8301c', [0, 0, 0], [0, 0, 0.13], 0.0022, 4); const yarn = yq.build(); yarn.position.set(0, 0.075, -0.78); this.body.add(yarn); this.upd.push((s) => { yarn.rotation.set(-0.45 + s.alpha, -s.beta * 1.6 + Math.sin(s.t * 23) * 0.05, 0); });
+  },
+  umineko(sp) {
+    cabin(this, { w: 0.64, top: 0.36, bot: -1.0, front: -0.78, trim: '#4f6a72', seat: '#6a4a38' });
+    this.surface({ p: [0, -0.355, -0.76], r: [-0.12, 0, 0], w: 1.26, h: 0.44, col: '#46555a', items: [...stdSix(-0.2, 0.1), { t: 'gauge', g: 'clock', x: -0.44, y: 0.16, r: 0.031 }, { t: 'photo', x: -0.555, y: 0.155, a: -0.06 }, { t: 'gauge', g: 'vac', x: -0.44, y: 0.075, r: 0.027 }, { t: 'gauge', g: 'map', x: 0.045, y: 0.152, r: 0.045 }, { t: 'gauge', g: 'rpm', x: 0.155, y: 0.152, r: 0.045 }, ...small(['oilT', 'oilP', 'cht'], 0.262, 0.165, 0.076, 0.029), ...small(['fp', 'fuel', 'amp'], 0.262, 0.088, 0.076, 0.029), { t: 'gauge', g: 'volt', x: 0.49, y: 0.165, r: 0.029 }, { t: 'gauge', g: 'flapG', x: 0.49, y: 0.088, r: 0.029 }, { t: 'radio', x: 0.45, y: -0.02 },
+      { t: 'plate', x: -0.36, y: -0.066, w: 0.42, h: 0.1, s: '電 気' }, ...togs([['bat', '主電源', '#c8402c', 1], ['alt', '発電機'], ['pump', '燃料ポンプ'], ['bcn', '点滅灯'], ['nav', '航空灯'], ['ldg', '着陸灯'], ['pitot', 'ピトー']], -0.525, -0.06, 0.055), { t: 'btn', id: 'start', x: -0.1, y: -0.05, l: '始動', c: '#b8382a' }, { t: 'rot', id: 'mag', x: -0.02, y: -0.055, pos: ['切', '右', '左', '両'], a0: -70, a1: 70, r: 0.02, c: '#7a2f22' }, { t: 'pull', id: 'prime', prime: 1, x: 0.065, y: -0.05, l: 'プライマー' }, { t: 'pull', id: 'cheat', inv: 1, x: 0.135, y: -0.05, l: '気化器温' }, { t: 'tog', id: 'ap', x: 0.31, y: -0.04, l: '自動操縦' }, { t: 'knob', id: 'plight', x: 0.255, y: -0.04, l: '計器灯' }, { t: 'text', s: '離水まえに 水かじ「上」 フラップ「半」 ピッチ「前」', x: 0.41, y: -0.112, fs: 0.0092 }] });
+    this.surface({ p: [0.05, -0.615, -0.6], r: [-0.75, 0, 0], w: 0.62, h: 0.24, col: '#3f4a4e', items: [{ t: 'lever', id: 'thr', x: -0.14, y: 0.02, len: 0.115, c: '#1c1c1f', l: '出力' }, { t: 'lever', id: 'prop', x: -0.085, y: 0.02, len: 0.115, c: '#3f6f9a', l: 'ピッチ', shape: 'star' }, { t: 'lever', id: 'mix', x: -0.03, y: 0.02, len: 0.115, c: '#b8382a', l: '混合', shape: 'star' }, { t: 'lever', id: 'cowl', x: 0.035, y: 0.02, len: 0.09, c: '#8d8a80', l: 'カウル', shape: 'bar', hw: 0.044 }, { t: 'lever', id: 'flap', x: 0.1, y: 0.02, len: 0.09, c: '#e8e0cc', l: 'フラップ', shape: 'flap', rev: 1, notch: 4 }, { t: 'trim', id: 'trim', x: -0.235, y: 0.012 }, { t: 'rot', id: 'fuel', x: 0.19, y: 0.02, pos: ['切', '左', '右', '両'], a0: -90, a1: 90, r: 0.024, c: '#b8382a', l: '燃料コック' }, { t: 'lever', id: 'wrud', two: 1, x: 0.268, y: 0.02, len: 0.09, c: '#3f9ab8', l: '水かじ', shape: 'bar', rev: 1, hw: 0.044 }] });
+    this.yoke(-0.2, -0.38, -0.44, 'yoke'); this.pedals(-0.9, -1.0); this.compass(0, 0.23, -0.58); this.charm(0.2, 0.33, -0.45); this.kneeboard(0.42, -0.62, -0.25);
+  },
+  hakucho(sp) {
+    cabin(this, { w: 0.68, top: 0.36, bot: -1.0, front: -0.8, trim: '#6a6258', seat: '#5a4238', pil: '#b9b8ae' }); const k = new Kit('in'); for (const s of [-1, 1]) k.box('matte', '#b9b8ae', [0.022, 0.62, 0.03], [s * 0.36, 0.12, -0.6], [-0.66, 0, 0]); k.loft('metal', '#4a4f55', [[-2.3, -0.75, 0.1, 0.1, 2], [-2.1, -0.7, 0.6, 0.6, 2.2], [-1.6, -0.6, 1.1, 0.86, 2.4], [-1.0, -0.55, 1.36, 0.86, 2.8]], 20); this.body.add(k.build());
+    this.surface({ p: [0, -0.35, -0.78], r: [-0.12, 0, 0], w: 1.34, h: 0.42, col: '#3c3f44', items: [...stdSix(-0.27, 0.085), { t: 'gauge', g: 'clock', x: -0.51, y: 0.15, r: 0.031 }, { t: 'gauge', g: 'vac', x: -0.51, y: 0.068, r: 0.027 }, { t: 'photo', x: -0.61, y: 0.15 }, { t: 'gauge', g: 'map', x: 0.0, y: 0.142, r: 0.046 }, { t: 'gauge', g: 'rpm2', x: 0.115, y: 0.142, r: 0.046 }, ...small(['oilT', 'oilP', 'cht'], 0.222, 0.155, 0.076, 0.029), ...small(['fp', 'fuel', 'egt'], 0.222, 0.078, 0.076, 0.029), { t: 'gauge', g: 'amp', x: 0.45, y: 0.155, r: 0.029 }, { t: 'gauge', g: 'volt', x: 0.45, y: 0.078, r: 0.029 }, { t: 'gauge', g: 'flapG', x: 0.53, y: 0.155, r: 0.029 }, { t: 'radio', x: 0.52, y: -0.035 },
+      { t: 'lamp', x: 0.0, y: 0.045, c: '#48ff70', l: '左脚', f: (s) => s.bus && s.gear > 0.98 }, { t: 'lamp', x: 0.035, y: 0.045, c: '#48ff70', l: '前脚', f: (s) => s.bus && s.gear > 0.98 }, { t: 'lamp', x: 0.07, y: 0.045, c: '#48ff70', l: '右脚', f: (s) => s.bus && s.gear > 0.98 }, { t: 'lamp', x: 0.115, y: 0.045, c: '#ff4030', l: '作動中', f: (s) => s.gearMov }, { t: 'lever', id: 'gear', two: 1, x: 0.17, y: 0.0, len: 0.075, shape: 'wheel', l: '着陸脚', up: '上', rev: 1, hw: 0.044 },
+      { t: 'plate', x: -0.4, y: -0.085, w: 0.44, h: 0.1, s: '電 気' }, ...togs([['bat', '主電源', '#c8402c', 1], ['alt', '発電機'], ['pump', '燃料ポンプ'], ['bcn', '点滅灯'], ['nav', '航空灯'], ['ldg', '着陸灯'], ['pitot', 'ピトー']], -0.575, -0.08, 0.057), { t: 'tog', id: 'ap', x: 0.27, y: -0.02, l: '自動操縦' }, { t: 'knob', id: 'plight', x: 0.33, y: -0.02, l: '計器灯' }, { t: 'pull', id: 'cheat', inv: 1, x: 0.385, y: -0.02, l: '気化器温' }, { t: 'tog', id: 'brake', x: -0.13, y: -0.08, l: '駐機ブレーキ', fs: 0.0085, c: '#e08a3c' }, { t: 'text', s: '脚下げ 230km/h 以下 ・ 三つの緑をたしかめよ', x: -0.0, y: -0.15, fs: 0.0095 }] });
+    this.surface({ p: [0.02, -0.61, -0.6], r: [-0.7, 0, 0], w: 0.66, h: 0.26, col: '#33363a', items: [{ t: 'text', s: '出 力', x: -0.13, y: 0.112 }, { t: 'text', s: 'ピッチ', x: -0.035, y: 0.112 }, { t: 'text', s: '混 合', x: 0.06, y: 0.112 }, ...[['thr', '#e8e4d8', -0.13, 'ball'], ['prop', '#2b2b30', -0.035, 'star'], ['mix', '#b8382a', 0.06, 'star']].flatMap(([id, c, x, shape]) => [1, 2].map((n) => ({ t: 'lever', id, k: id + n, x: x + (n - 1.5) * 0.04, y: 0.01, len: 0.115, c, shape, l: n === 1 ? '左' : '右', fs: 0.0105, hw: 0.038 }))), { t: 'lever', id: 'flap', x: 0.135, y: 0.01, len: 0.09, c: '#e8e0cc', shape: 'flap', l: 'フラップ', rev: 1, notch: 4 }, { t: 'lever', id: 'cowl', x: 0.19, y: 0.01, len: 0.09, c: '#8d8a80', shape: 'bar', l: 'カウル', hw: 0.042 }, { t: 'rot', id: 'fuel', x: 0.27, y: 0.02, pos: ['切', '左', '右', '両'], a0: -90, a1: 90, r: 0.024, c: '#b8382a', l: '燃料コック' }, { t: 'trim', id: 'trim', x: -0.25, y: 0.01 }] });
+    this.surface({ p: [0, 0.27, -0.42], r: [0.62, 0, 0], w: 0.56, h: 0.17, col: '#3c3f44', items: [{ t: 'text', s: '左 発動機', x: -0.17, y: 0.07 }, { t: 'text', s: '右 発動機', x: 0.17, y: 0.07 }, ...[1, 2].flatMap((n) => { const s = n === 1 ? -1 : 1; return [{ t: 'rot', id: 'mag', k: 'mag' + n, x: s * 0.215, y: 0.005, pos: ['切', '右', '左', '両'], a0: -70, a1: 70, r: 0.02, c: '#7a2f22', l: 'マグネトー' }, { t: 'btn', id: 'start', k: 'start' + n, x: s * 0.13, y: 0.0, l: '始動' }, { t: 'pull', id: 'prime', k: 'prime' + n, prime: 1, x: s * 0.06, y: 0.0, l: 'プライマー' }]; })] });
+    this.yoke(-0.27, -0.38, -0.46, 'yoke'); this.pedals(-0.9, -1.0); this.compass(0, 0.13, -0.68); this.charm(0.36, 0.32, -0.45); this.kneeboard(0.48, -0.6, -0.28);
+  },
+  tsubame(sp) {
+    const k = new Kit('in'); for (const s of [-1, 1]) { k.box('metal', '#5a666a', [0.03, 0.7, 2.1], [s * 0.42, -0.58, -0.3]); k.box('metal', '#3c4448', [0.07, 0.03, 2.1], [s * 0.41, -0.235, -0.2]); k.box('metal', '#5a666a', [0.16, 0.016, 1.1], [s * 0.35, -0.4, -0.05]); } k.box('metal', '#3c4448', [0.84, 0.02, 2.3], [0, -0.92, -0.2]); k.box('metal', '#3c4448', [0.84, 0.7, 0.02], [0, -0.58, -1.2]); k.loft('leather', '#5a3a2a', [[0.1, 0, 0.44, 0.1, 3], [0.5, 0, 0.46, 0.12, 3]], 12, [0, -0.7, -0.1]); k.loft('leather', '#26262a', [[-0.1, 0, 0.8, 0.1, 3], [0.06, 0.01, 0.84, 0.1, 3], [0.11, 0.006, 0.84, 0.06, 3]], 18, [0, -0.125, -0.74]); const arch = (z, R, h, t) => { for (let i = 0; i < 14; i++) { const a = i / 14 * PI, b = (i + 1) / 14 * PI; k.rod('metal', '#c9cdd0', [Math.cos(a) * R, -0.23 + Math.sin(a) * h, z], [Math.cos(b) * R, -0.23 + Math.sin(b) * h, z], t, 8); } }; arch(-0.62, 0.4, 0.43, 0.014); arch(0.5, 0.42, 0.62, 0.02); for (const s of [-1, 1]) { k.tor('chrome', '#d8d4c8', 0.045, 0.006, [s * 0.24, 0.13, -0.6], [0, 0, 0], 20, 6); k.cyl('chrome', '#eceae4', 0.043, 0.043, 0.004, [s * 0.24, 0.13, -0.602], [PI / 2, 0, 0], 20); } this.body.add(k.build()); const gl = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 12, 0, PI * 2, 0, PI / 2), MAT.in.glass); gl.scale.set(0.42, 0.64, 1.45); gl.position.set(0, -0.23, 0); this.body.add(gl);
+    this.surface({ p: [0, -0.36, -0.66], r: [-0.13, 0, 0], w: 0.82, h: 0.37, col: '#44525a', items: [...stdSix(-0.12, 0.088, 0.1, 0.0395), { t: 'gauge', g: 'clock', x: -0.345, y: 0.14, r: 0.028 }, { t: 'gauge', g: 'gm', x: -0.345, y: 0.063, r: 0.028 }, { t: 'gauge', g: 'n1', i: 0, x: 0.09, y: 0.14, r: 0.036 }, { t: 'gauge', g: 'n1', i: 1, x: 0.178, y: 0.14, r: 0.036 }, { t: 'gauge', g: 'egt', x: 0.265, y: 0.14, r: 0.036 }, ...small(['oilT', 'fuel', 'volt', 'flapG'], 0.082, 0.052, 0.072, 0.027), { t: 'gauge', g: 'oilP', x: 0.35, y: 0.142, r: 0.027 },
+      { t: 'lamp', x: 0.075, y: 0.0, c: '#48ff70', l: '左脚', f: (s) => s.bus && s.gear > 0.98 }, { t: 'lamp', x: 0.108, y: 0.0, c: '#48ff70', l: '前脚', f: (s) => s.bus && s.gear > 0.98 }, { t: 'lamp', x: 0.141, y: 0.0, c: '#48ff70', l: '右脚', f: (s) => s.bus && s.gear > 0.98 }, { t: 'lamp', x: 0.185, y: 0.0, c: '#ff4030', l: '過熱', f: (s) => s.en.some((e) => e.egt > 800) }, { t: 'radio', x: 0.29, y: -0.055 }, { t: 'lever', id: 'gear', two: 1, x: -0.36, y: -0.045, len: 0.07, shape: 'wheel', l: '着陸脚', rev: 1, hw: 0.044 }, { t: 'plate', x: -0.12, y: -0.085, w: 0.36, h: 0.098, s: '電 気' }, ...togs([['bat', '主電源', '#c8402c', 1], ['alt', '発電機'], ['pump', '燃料ポンプ'], ['bcn', '点滅灯'], ['nav', '航空灯'], ['ldg', '着陸灯'], ['pitot', 'ピトー']], -0.27, -0.08, 0.05), { t: 'tog', id: 'ap', x: 0.12, y: -0.08, l: '自動操縦' }, { t: 'knob', id: 'plight', x: 0.13, y: -0.15, l: '計器灯' }, { t: 'text', s: '始動:回転10%をこえてから 燃料を開く', x: 0.28, y: -0.125, fs: 0.0085 }, { t: 'text', s: '脚下げ 330km/h 以下', x: 0.28, y: -0.142, fs: 0.0085 }] });
+    this.surface({ p: [-0.35, -0.385, -0.25], r: [-PI / 2 + 0.22, 0, 0], w: 0.17, h: 0.5, col: '#38444a', items: [{ t: 'lever', id: 'thr', k: 'thr1', x: -0.05, y: 0.15, len: 0.11, c: '#1c1c1f', l: '左 出力', fs: 0.01 }, { t: 'lever', id: 'thr', k: 'thr2', x: -0.012, y: 0.15, len: 0.11, c: '#1c1c1f', l: '右 出力', fs: 0.01, hw: 0.036 }, { t: 'lever', id: 'flap', x: 0.05, y: 0.15, len: 0.085, c: '#e8e0cc', shape: 'flap', l: 'フラップ', rev: 1, notch: 4 }, { t: 'lever', id: 'cut', k: 'cut1', two: 1, x: -0.05, y: 0.0, len: 0.06, c: '#b8382a', shape: 'flap', l: '左 燃料', fs: 0.01 }, { t: 'lever', id: 'cut', k: 'cut2', two: 1, x: -0.012, y: 0.0, len: 0.06, c: '#b8382a', shape: 'flap', l: '右 燃料', fs: 0.01 }, { t: 'lever', id: 'spoil', x: 0.05, y: 0.0, len: 0.07, c: '#3f7d9a', shape: 'bar', l: 'ブレーキ板', fs: 0.01, rev: 1, hw: 0.044 }, { t: 'trim', id: 'trim', x: -0.02, y: -0.15 }] });
+    this.surface({ p: [0.35, -0.385, -0.28], r: [-PI / 2 + 0.22, 0, 0], w: 0.17, h: 0.4, col: '#38444a', items: [{ t: 'plate', x: 0, y: 0.095, w: 0.15, h: 0.15, s: '始 動' }, { t: 'tog', id: 'start', k: 'start1', l: '左始動', x: -0.046, y: 0.12 }, { t: 'tog', id: 'ign', x: 0, y: 0.12, l: '点火器', c: '#e8b84a' }, { t: 'tog', id: 'start', k: 'start2', l: '右始動', x: 0.046, y: 0.12 }, { t: 'tog', id: 'fuel', x: 0, y: 0.045, l: '燃料元弁', c: '#b8382a' }, { t: 'tog', id: 'brake', x: -0.04, y: -0.06, l: '駐機ブレーキ', fs: 0.0085, c: '#e08a3c' }, { t: 'btn', id: 'reset', x: 0.04, y: -0.06, l: 'G計もどし', c: '#8d8a80' }] });
+    this.yoke(0, -0.92, -0.3, 'stick'); this.pedals(-0.84, -0.85); this.charm(-0.28, 0.02, -0.6); this.compass(0, 0.16, -0.64);
+  },
+  tanpopo(sp) {
+    const S = this.S; const k = new Kit('in'); const wv = (x, y, z) => ((Math.floor(y * 13 + 40) + Math.floor((x + z) * 9 + 60)) % 2 ? '#b98a56' : '#9a6f42'); const y0 = -1.62; for (let i = 0; i < 1; i++) { for (const s of [-1, 1]) { for (let q = 0; q < 14; q++) { k.box('wood', q % 2 ? '#b98a56' : '#a87c4a', [1.7, 0.072, 0.05 + (q % 2) * 0.012], [0, y0 + 0.06 + q * 0.078, s * 0.83 - 0.25]); k.box('wood', q % 2 ? '#b98a56' : '#a87c4a', [0.05 + (q % 2) * 0.012, 0.072, 1.7], [s * 0.83, y0 + 0.06 + q * 0.078, -0.25]); } for (let q = 0; q < 11; q++) { k.cyl('wood', '#8a6440', 0.012, 0.012, 1.1, [-0.8 + q * 0.16, y0 + 0.55, s * 0.795 - 0.25]); k.cyl('wood', '#8a6440', 0.012, 0.012, 1.1, [s * 0.795, y0 + 0.55, -0.8 + q * 0.16 - 0.25]); } k.box('leather', '#6b4030', [1.82, 0.1, 0.14], [0, y0 + 1.14, s * 0.83 - 0.25]); k.box('leather', '#6b4030', [0.14, 0.1, 1.82], [s * 0.83, y0 + 1.14, -0.25]); } } k.box('wood', '#8a6440', [1.7, 0.04, 1.7], [0, y0 + 0.03, -0.25]);
+    for (const s of [-1, 1]) { k.cyl('metal', '#c9ccc8', 0.15, 0.15, 0.62, [s * 0.6, y0 + 0.38, -0.85], [0, 0, 0], 20); k.cyl('brass', '#b08a44', 0.03, 0.04, 0.08, [s * 0.6, y0 + 0.73, -0.85]); k.tor('leather', '#6b4030', 0.152, 0.01, [s * 0.6, y0 + 0.5, -0.85], [PI / 2, 0, 0], 20); k.rod('rubber', '#2b2b2e', [s * 0.6, y0 + 0.76, -0.85], [s * 0.63, y0 + 2.4, -0.86], 0.014, 7); } this.body.add(k.build());
+    this.surface({ p: [0, -0.4, -0.96], r: [-0.42, 0, 0], w: 0.74, h: 0.27, m: 'wood', col: '#8a5a36', items: [{ t: 'gauge', g: 'alt', x: -0.3, y: 0.045, r: 0.047 }, { t: 'gauge', g: 'vsi', x: -0.185, y: 0.045, r: 0.047 }, { t: 'gauge', g: 'envT', x: -0.07, y: 0.045, r: 0.047 }, { t: 'gauge', g: 'tankP', x: 0.045, y: 0.045, r: 0.047 }, { t: 'hsi', x: 0.16, y: 0.045, r: 0.047 }, { t: 'gauge', g: 'clock', x: 0.27, y: 0.055, r: 0.034 }, { t: 'tog', id: 'pilot', x: -0.3, y: -0.07, l: '種火の栓' }, { t: 'btn', id: 'ign', x: -0.225, y: -0.068, l: '点火', c: '#e8b84a' }, { t: 'rot', id: 'tk', x: -0.13, y: -0.07, pos: ['切', '一番', '二番'], a0: -65, a1: 65, r: 0.019, l: 'ガス', c: '#b8382a' }, { t: 'lamp', x: -0.045, y: -0.06, c: '#58b8ff', l: '種火', f: (s) => s.pilotLit }, { t: 'btn', id: 'tl', x: 0.015, y: -0.068, l: '左回り', c: '#4f8a4a' }, { t: 'btn', id: 'tr', x: 0.075, y: -0.068, l: '右回り', c: '#4f8a4a' }, { t: 'tog', id: 'brake', x: 0.135, y: -0.068, l: '係留索' }, { t: 'radio', x: 0.26, y: -0.062 }] });
+    // 頭上のバーナーのとって
+    const g = new THREE.Group(); this.body.add(g); for (const s of [-1, 1]) { const q = new Kit('in'); q.rod('metal', '#a8a498', [0, 0, 0], [0, -0.16, 0.05], 0.007, 8); q.sph('gloss', '#b8382a', 0.022, [0, -0.17, 0.055], 1, 14); q.box('metal', '#8d8a80', [0.03, 0.03, 0.03], [0, 0, 0]); const h = q.build(); h.position.set(s * 0.17, 0.5, -0.42); g.add(h); const id = s < 0 ? 'b1' : 'b2'; this.upd.push((st, dt) => { h.rotation.x = damp(h.rotation.x, S.sw[id] ? 0.5 : 0, 18, dt); }); this.reg(id, h, 'mom', [0.07, 0.22, 0.09], { hp: [0, -0.1, 0.04] }); }
+    const r = new Kit('in'); r.rod('cloth', '#d5583f', [0, 0, 0], [0, 1.6, 0], 0.006, 6); r.tor('cloth', '#d5583f', 0.03, 0.007, [0, -0.03, 0], [0, 0, 0], 16); const rp = r.build(); rp.position.set(0.32, 0.22, -0.55); g.add(rp); this.upd.push((st, dt) => { rp.position.y = damp(rp.position.y, 0.22 - S.sw.vent * 0.14, 12, dt); }); this.reg('vent', rp, 'mom', [0.08, 0.2, 0.06], { hp: [0, 0.02, 0] }); this.charm(-0.32, 0.5, -0.5); this.kneeboard(0.0, -0.62, -0.78);
+  },
+};
