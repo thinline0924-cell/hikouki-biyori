@@ -80,10 +80,12 @@ export function settings(app, back) {
   row('画面のきれいさ', 'カクカクするときは「軽い」へ', ['軽い', 'ふつう', 'きれい'], 'quality', (v) => { app.auto = false; app.R.sc = 1; app.tstop = app.ms0 = 0; app.tmax = undefined; app.R.setQuality(v); if (app.SC) app.SC.opt.quality = v; app.resize(); });
   row('エンジンの煙', '排気管から出る煙の濃さ', ['ひかえめ', 'ふつう', 'もくもく'], 'smoke');
   row('音', '', ['消す', '出す'], 'sound', (v) => app.audio.setOn(!!v));
+  row('エンジンの音', 'えらぶと、ためしにひと吹かしします', ['小さめ', 'ふつう', '大きめ'], 'engv', (v) => { app.audio.lv = ENGV[v]; if (app.mode === 'menu') app.hangar.rev(); });
   const d = el('div', 'row', '<div>記録を消す<small>手帖・写真・記録をすべて消して、はじめから</small></div>'), b = el('button', '', '消す'); b.style.cssText = 'background:#e9dfbf;border-radius:10px;padding:6px 16px'; b.onclick = () => { if (b.dataset.s) { localStorage.clear(); save.photos = []; location.reload(); } else { b.dataset.s = 1; b.textContent = 'ほんとうに消す'; } }; d.append(b); box.append(d); sheet(box, { close: back });
 }
 
 // ---------- 手順書 ----------
+export const ENGV = [0.5, 1, 1.45];
 export const clip = {
   build(phase, steps, onPick) { this.steps = steps; $('#clipT').textContent = PHASES[phase]; const L = $('#clipL'); L.replaceChildren(...steps.map((s, i) => { const li = el('li', '', `${esc(s.t)}${s.s ? `<small>${esc(s.s)}</small>` : ''}`); li.onclick = () => onPick(i); return li; })); this.mark([], 0); },
   // slow:整備士の仕事に時間がかかっているときだけ、その行も見せる
@@ -108,7 +110,7 @@ export function menu(app) {
     for (const [id, t] of Object.entries(TIMES)) { const b = el('button', '', t.name); b.dataset.id = id; b.onclick = () => { L.time = id; persist(); app.audio.ui(1.2); app.hangar.setCourse(COURSES.find((c) => c.id === L.course), id); refresh('world'); }; T.append(b); }
     MODES.forEach(([t, s], i) => { const b = el('button', '', `${t}<small>${s}</small>`); b.onclick = () => { L.mode = i; persist(); app.audio.ui(1.05); refresh('world'); }; M.append(b); });
     requestAnimationFrame(() => { const q = C.querySelector('.sel'); if (q) { C.scrollLeft = q.offsetLeft - (C.clientWidth - q.offsetWidth) / 2; C.scrollTop = q.offsetTop - (C.clientHeight - q.offsetHeight) / 2; } }); // 開いた時も、えらんだ札が見えるように
-    $('#go').onclick = () => app.start(); const step = (d) => { const i = CRAFTS.findIndex((c) => c.id === L.craft); pick(CRAFTS[(i + d + CRAFTS.length) % CRAFTS.length].id); }; app.menuStep = step; app.menuCycle = (k, d) => { const B = [...{ course: Q, time: T, mode: M }[k].children], i = B.findIndex((b) => b.classList.contains('sel')), n = B[(i + d + B.length) % B.length]; n.click(); n.scrollIntoView({ block: 'nearest' }); };
+    $('#go').onclick = () => app.start(); app.pickCraft = (id) => { if (id !== L.craft) pick(id); }; const step = (d) => { const i = CRAFTS.findIndex((c) => c.id === L.craft); pick(CRAFTS[(i + d + CRAFTS.length) % CRAFTS.length].id); }; app.menuStep = step; 
     $('#menu').addEventListener('click', (e) => { const m = e.target.closest('[data-m]')?.dataset.m; if (m === 'prev') step(-1); if (m === 'next') step(1); if (m === 'journal') journal(); if (m === 'help') help(); if (m === 'set') settings(app); });
   }
   [...Q.children].forEach((b, i) => { const c = COURSES[i]; b.querySelector('small').textContent = `見どころ ${c.spots.filter((s) => save.spots[c.id + ':' + s.id]).length}/6 ・ 手紙 ${save.letters[c.id] || 0}/3`; }); refresh();

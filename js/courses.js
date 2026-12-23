@@ -42,6 +42,7 @@ const kazan = {
   },
   strips: [{ id: 'home', name: 'なぎさ飛行場', x: -2500, z: 3100, ang: 62, len: 900, kind: 'grass' }, { id: 'away', name: 'みさき分校前', x: 4300, z: 4500, ang: 105, len: 760, kind: 'dirt' }],
   docks: [[-900, 1700], [3300, 2200]],
+  towns: [{ by: 0, n: 22, style: 'isle', plots: 8, hedge: 1 }, { by: 1, n: 14, style: 'isle', plots: 5 }], road: '#b89c6c',
   trees: [{ k: 'palm', d: 1.8, lo: 2, hi: 40, sl: 0.4 }, { k: 'broad', d: 3.4, lo: 12, hi: 520, sl: 0.62, n: -0.04 }, { k: 'bush', d: 0.8, lo: 5, hi: 700, sl: 0.7 }, { k: 'rock', d: 0.28, lo: -4, hi: 1500, sl: 2 }],
   route: [[-1500, 2500, 60], [600, 2300, 50], [2600, 1700, 70], [4700, 500, 120], [4300, -2600, 200], [1900, -4700, 260], [-900, -4600, 140], [-3000, -3900, 50], [-4300, -2600, 50], [-5000, -300, 150], [-4600, 1700, 90], [-3300, 3300, 80]],
   spots: [
@@ -86,6 +87,7 @@ const kyokoku = {
   },
   strips: [{ id: 'home', name: '崖の上飛行場', x: -3300, z: 2300, ang: 12, len: 950, kind: 'dirt' }, { id: 'away', name: '観測所の原っぱ', x: 3900, z: -3300, ang: 155, len: 800, kind: 'grass' }],
   docks: [[river(4300), 4300], [river(-3900), -3900]],
+  towns: [{ by: 0, n: 16, style: 'isle', plots: 4, crops: ['#8f8a4e', '#b7a058', '#9a6a44'] }], roads: [['strip1', 'obs']], road: '#bd8f60',
   trees: [{ k: 'pine', d: 0.9, lo: 380, hi: 1100, sl: 0.42, n: 0.02 }, { k: 'bush', d: 1.3, lo: 6, hi: 1000, sl: 0.5 }, { k: 'broad', d: 1.2, lo: 1.5, hi: 60, sl: 0.5 }, { k: 'rock', d: 0.6, lo: 0, hi: 1100, sl: 1.4, col: '#b06a48' }],
   route: [[-2200, 1500, 50], [river(600), 600, 110], [river(-700), -700, 95], [river(-2000), -2000, 95], [river(-3400), -3400, 90], [river(-4900), -4900, 110], [900, -6200, 80], [3300, -5400, 80], [4200, -2600, 60], [3600, 0, 80], [2600, 2600, 70], [river(4300), 4500, 100], [-1500, 5000, 70], [-3700, 3600, 60]],
   falls: [[-0.1, -2900, -1], [0, 1500, 1], [0, -5200, 1]],
@@ -126,6 +128,7 @@ const setsurei = {
   },
   strips: [{ id: 'home', name: '入り江の飛行場', x: -4900, z: 1900, ang: 100, len: 900, kind: 'grass', min: 12 }, { id: 'away', name: '氷河口の仮設滑走路', x: fj(-4700) + 900, z: -4700, ang: 170, len: 780, kind: 'dirt', min: 14 }],
   docks: [[-4000, 930], [fj(-3700), -3700]],
+  towns: [{ by: 0, spot: 'village', n: 30, style: 'nord', R: 380, steep: 5.2, plots: 6 }], road: '#a89a80',
   trees: [{ k: 'fir', d: 3.4, lo: 6, hi: 640, sl: 0.72, n: -0.1 }, { k: 'snowfir', d: 1.0, lo: 560, hi: 900, sl: 0.7 }, { k: 'bush', d: 0.5, lo: 4, hi: 500, sl: 0.5 }, { k: 'rock', d: 0.7, lo: 0, hi: 2200, sl: 1.5 }],
   route: [[-3700, 1500, 60], [-1900, 1200, 70], [fj(0), 0, 80], [fj(-1500), -1500, 70], [fj(-2700), -2700, 80], [900, -3200, 90], [1900, -2700, 90], [2300, -600, 90], [2100, 1300, 90], [1900, 3000, 90], [fj(4200), 4300, 90], [-2300, 4600, 90], [-4300, 3500, 60]],
   spots: [
@@ -168,6 +171,7 @@ const satoyama = {
     return mixc(K4.shore, c, smooth(1, 6, h));
   },
   strips: [{ id: 'home', name: 'すすき野飛行場', x: -2600, z: 2100, ang: 48, len: 880, kind: 'grass' }, { id: 'away', name: '湖北の河川敷', x: -1900, z: -3500, ang: 95, len: 760, kind: 'grass' }],
+  towns: [{ by: 0, n: 26, style: ['jp', 'jp', 'jp', 'kaya'], hedge: 1, plots: 14 }, { by: 1, n: 12, style: ['kaya', 'jp'], hedge: 1, plots: 8 }], roads: [['strip0', 'school'], ['school', 'station'], ['strip0', 'sakura'], ['sakura', 'mill']],
   flats: [[-900, 1500, 620, 34], [-4300, 3500, 420, 52]], paddies: [[-900, 1500, 560], [-4300, 3500, 380]], train: true,
   docks: [[900, -300], [0, -1000]],
   trees: [{ k: 'sugi', d: 4.6, lo: 30, hi: 1050, sl: 0.85, n: 0.03 }, { k: 'broad', d: 1.5, lo: 8, hi: 700, sl: 0.6 }, { k: 'sakura', d: 1.2, lo: 3, hi: 240, sl: 0.4, n: -0.02 }, { k: 'bush', d: 0.6, lo: 3, hi: 900, sl: 0.6 }, { k: 'rock', d: 0.1, lo: 0, hi: 2200, sl: 1 }],
@@ -205,6 +209,7 @@ const aurora = {
   },
   strips: [{ id: 'home', name: '北端基地', x: -3300, z: 2500, ang: 75, len: 950, kind: 'snow', min: 12 }, { id: 'away', name: '越冬観測小屋', x: 3500, z: -3100, ang: 130, len: 800, kind: 'snow', min: 12 }],
   docks: [[-1000, 2300], [1900, -1900]],
+  towns: [{ by: 0, n: 9, style: 'nord' }], roads: [['strip1', 'base']], road: '#a9b3bd',
   trees: [{ k: 'snowfir', d: 1.5, lo: 6, hi: 420, sl: 0.5, n: 0.06 }, { k: 'rock', d: 0.6, lo: 0, hi: 1500, sl: 1.4 }],
   route: [[-2000, 2000, 60], [-700, 1300, 45], [700, 700, 45], [2100, 200, 60], [3600, -900, 90], [4400, -2900, 90], [3300, -4700, 100], [1200, -4300, 70], [-300, -2700, 60], [-1900, -1700, 60], [-3700, -1100, 90], [-4700, 700, 90], [-4300, 2500, 80]],
   spots: [

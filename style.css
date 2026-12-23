@@ -90,3 +90,8 @@ kbd { font:15px/1.2 var(--latin); background:var(--blue); border-radius:8px; pad
 @media (max-height:460px) { #plate { top:44px !important; } #plate small, #plate i { display:none; } #plate b { font-size:26px; } }
 .istouch #go .kbd { display:none; }
 @media (max-height:500px) and (min-width:621px) { .paper:has(.mend) { width:min(640px,92vw); padding:14px 26px 16px; } .mend h2 { margin:0 0 2px; font-size:22px; } .mend ul { display:grid; grid-template-columns:1fr 1fr; column-gap:22px; margin:2px 0 6px; } .mend li { font-size:14px; padding:4px 2px 4px 26px; } .mend li::before { top:9px; } .mend p { margin:4px 0; font-size:14px; } }
+/* コントローラーで選んでいる場所(大きく、はっきり) */
+.ispad #menu button:focus { outline:4px solid #fff3c4; outline-offset:3px; box-shadow:0 0 0 9px var(--red), 0 6px 18px rgba(40,30,40,.45); position:relative; z-index:3; }
+.ispad #menu #go:focus { position:absolute; }
+.ispad #menu .seg button:focus, .ispad #menu .co:focus { outline-offset:0; outline-width:3px; box-shadow:0 0 0 6px var(--red); }
+#padHint { font-size:14.5px; line-height:2; } #padHint span { white-space:nowrap; display:inline-block; margin:0 5px; } #padHint b { margin:0 6px 0 0; font-size:13px; background:rgba(58,63,92,.95); } #padHint i { font-style:normal; }

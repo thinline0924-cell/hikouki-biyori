@@ -55,12 +55,36 @@ export class Controls {
       on(11, () => { if (A.view) { A.orb.y = 0; A.orb.p = 0.2; A.orb.z = 1; } else { A.look.ty = 0; A.look.tp = -0.2; A.look.tf = 62; this.aimT = 0; } });
     }
     this.aimT = Math.max(0, (this.aimT || 0) - dt); const aim = A.mode === 'fly' && A.view === 0 && !A.paused && this.aimT > 0; $('#aim').classList.toggle('on', aim); if (aim) { const m = this.ptr; this.ptr = { x: innerWidth / 2, y: innerHeight / 2, in: true, pad: 1 }; if (m && !m.pad) this.pn = 1; } else if (this.ptr.pad) this.ptr = { x: 0, y: 0, in: false };
-    if (sheetOpen()) { const B = [...document.querySelectorAll('#sheet button:not(.x)')].filter((q) => q.offsetParent), i = B.indexOf(document.activeElement), mv = (d) => { const n = B[i < 0 ? 0 : (i + d + B.length) % B.length]; n?.focus(); n?.scrollIntoView({ block: 'nearest' }); }; on(12, () => mv(-1)); on(14, () => mv(-1)); on(13, () => mv(1)); on(15, () => mv(1)); on(0, () => (i >= 0 ? B[i] : B[0])?.click()); on(1, () => closeSheet()); on(9, () => closeSheet()); $('#sheetB').parentElement.scrollTop += ry * 900 * dt; return; }
-    if (A.mode === 'menu') { const v = Math.abs(a[1]) > 0.6 ? Math.sign(a[1]) : 0; if (v && v !== this.mv) A.menuStep(v); this.mv = v; on(12, () => A.menuStep(-1)); on(13, () => A.menuStep(1)); on(14, () => A.menuStep(-1)); on(15, () => A.menuStep(1)); on(4, () => A.menuCycle('course', -1)); on(5, () => A.menuCycle('course', 1)); on(3, () => A.menuCycle('time', 1)); on(2, () => A.menuCycle('mode', 1)); on(0, () => A.start()); on(9, () => A.start()); return; }
+    if (sheetOpen()) { const X = $('#sheet'), mv = this.dirs(b, a, dt); if (mv) this.nav(X, mv, 'button:not(.x)'); on(0, () => { const e = document.activeElement; if (X.contains(e) && e !== X) e.click(); else this.nav(X, [0, 1], 'button:not(.x)'); }); on(1, () => closeSheet()); on(9, () => closeSheet()); $('#sheetB').parentElement.scrollTop += ry * 900 * dt; return; }
+    if (A.mode === 'menu') { this.menuPad(on, this.dirs(b, a, dt)); return; }
     if (A.mode !== 'fly') return;
     if (this.pmom && !this.pb[0]) { const k = this.pmom; this.pmom = null; if (A.cockpit?.ctrl[k.key] && A.S) { A.set(k.key, k.back); } }
     on(0, () => { if (dialog.cur && !(aim && this.hover)) { dialog.tap(); return; } if (aim && this.hover && this.hover !== 'yoke') { this.padTap(A.cockpit.ctrl[this.hover]); return; } if (A.spec.glider && A.S.onG && A.S.sw.hook && !A.S.sw.brake) A.act('ready'); else A.act('brake'); });
     on(1, () => A.act('gear')); on(2, () => A.act('photo')); on(3, () => A.act('view')); on(8, () => A.act('map')); on(17, () => A.act('map')); on(9, () => A.act('pause')); on(10, () => A.act('assist')); on(12, () => A.act('flapU')); on(13, () => A.act('flapD')); on(14, () => A.act('clip')); on(15, () => A.act('copilot'));
+  }
+  // 十字キーと左スティックの向き。押しつづけると、くり返す
+  dirs(b, a, dt) {
+    const x = b(15) > 0.5 ? 1 : b(14) > 0.5 ? -1 : Math.abs(a[0]) > 0.55 && Math.abs(a[0]) > Math.abs(a[1]) ? Math.sign(a[0]) : 0, y = x ? 0 : b(13) > 0.5 ? 1 : b(12) > 0.5 ? -1 : Math.abs(a[1]) > 0.55 ? Math.sign(a[1]) : 0, k = x + y * 3;
+    if (k !== this.dk) { this.dk = k; this.dt = 0.4; return k ? [x, y] : null; } if (!k) return null; this.dt -= dt; if (this.dt > 0) return null; this.dt = 0.15; return [x, y];
+  }
+  // 画面の並びどおりに、となりのボタンへ移る。同じ列を優先し、別の列へ移るときは、選んである札へ
+  nav(root, [dx, dy], q = 'button') {
+    const B = [...root.querySelectorAll(q)].filter((n) => n.offsetParent), cur = B.includes(document.activeElement) ? document.activeElement : null; if (!cur) { const n = B[0]; n?.focus(); return n; }
+    const R = cur.getBoundingClientRect(), G = cur.parentElement, cx = R.left + R.width / 2, cy = R.top + R.height / 2; let best = null, bs = 1e9;
+    for (const n of B) { if (n === cur) continue; const r = n.getBoundingClientRect(), x = r.left + r.width / 2 - cx, y = r.top + r.height / 2 - cy, al = x * dx + y * dy, half = dx ? (r.width + R.width) / 2 : (r.height + R.height) / 2; if (al < half * 0.55) continue; const ov = dx ? Math.max(0, Math.abs(y) - (r.height + R.height) / 2) : Math.max(0, Math.abs(x) - (r.width + R.width) / 2), s = al + ov * 2.5 + (dx ? Math.abs(y) : Math.abs(x)) * 0.15 - (n.parentElement === G && ov < 1 ? 4000 : 0); if (s < bs) { bs = s; best = n; } }
+    if (!best) return cur; if (best.parentElement !== G) { const s = [...best.parentElement.children].find((n) => n.classList.contains('sel') && B.includes(n)); if (s) best = s; } best.focus(); best.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return best;
+  }
+  // メニューの道すじ:その列のはしまで行ったら、つぎにどの列へ移るか(左・右・上・下)
+  menuMove(M, [dx, dy]) {
+    const sel = (id) => { const g = $(id); return g.matches('button') ? g : g.querySelector('.sel') || g.querySelector('button'); }, n = document.activeElement, id = n.id === 'go' ? 'go' : n.parentElement.id || 'nav', L = [...n.parentElement.children].filter((q) => q.matches('button')), i = L.indexOf(n), row = id === 'nav' || id === 'paint' || id === 'times' || (id === 'crafts' && L[1].offsetTop === L[0].offsetTop), d = id === 'go' ? 0 : row ? dx : dy, t = d && L[i + d];
+    const W = { crafts: ['', '#courses', '#menu nav', '#go'], nav: ['#crafts', '#courses', '', '#crafts'], paint: ['#crafts', '#courses', '#menu nav', '#go'], courses: ['#crafts', '', '#menu nav', '#times'], times: ['#crafts', '', '#courses', '#modes'], modes: ['#crafts', '', '#times', '#go'], go: ['#paint', '', '#modes', ''] }[id], to = W[dx ? (dx < 0 ? 0 : 1) : dy < 0 ? 2 : 3], e = t || (to && (id === 'times' && to === '#courses' ? $('#courses').lastElementChild : sel(to)));
+    if (e) { e.focus(); e.scrollIntoView({ block: 'nearest', inline: 'center' }); }
+  }
+  menuPad(on, mv) {
+    const A = this.app, M = $('#menu'), at = () => (M.contains(document.activeElement) ? document.activeElement : null), home = () => { const n = M.querySelector('#crafts .sel'); n?.focus(); n?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, look = () => { const n = at(); if (n?.parentElement.id === 'crafts') A.pickCraft(n.dataset.id); $('#padA').textContent = !n || n.parentElement.id === 'crafts' ? 'この機体にする' : n.id === 'go' ? '出発' : 'これにする'; };
+    if (!at()) home(); if (mv) { this.menuMove(M, mv); A.audio.ui(1.3); look(); }
+    on(0, () => { const n = at(), g = n?.parentElement.id; if (g === 'crafts') { A.pickCraft(n.dataset.id); $('#go').focus(); A.audio.ui(1.1); } else { const i = [...n.parentElement.children].indexOf(n), P = n.parentElement; n.click(); if (!at() && !sheetOpen()) P.children[i]?.focus(); } look(); });
+    on(1, () => { home(); A.audio.ui(0.9); look(); }); const st = (d) => { A.menuStep(d); home(); look(); }; on(3, () => { const P = [...M.querySelectorAll('#paint button:not(.lock)')], i = P.findIndex((q) => q.classList.contains('sel')); P[(i + 1) % P.length]?.click(); }); on(4, () => st(-1)); on(5, () => st(1)); on(9, () => A.start());
   }
   padTap(c) { // まん中の丸に入ったスイッチを、✕でさわる
     const A = this.app, W = A.S.sw, v = W[c.key]; this.aimT = 5; if (c.kind === 'tog') A.set(c.key, v ? 0 : 1); else if (c.kind === 'mom') { A.set(c.key, 1); this.pmom = { key: c.key, back: 0 }; } else if (c.kind === 'prime') A.prime(c.key); else if (c.kind === 'rot') { const n = v >= c.n - 1 ? 0 : v + 1; A.set(c.key, n); if (c.spring && n === c.n - 1) this.pmom = { key: c.key, back: n - 1 }; } else if (c.kind === 'cont') { const n = c.notch ? (v >= 1 ? 0 : v + 1 / c.notch) : v > 0.75 ? 0 : v + 0.25, m = c.key.match(/^(mix|prop|thr)([12])$/); A.set(c.key, n); if (m) A.set(m[1] + (m[2] === '1' ? 2 : 1), n, 1); } else if (c.id === 'charm') A.audio.chime(9, 1);
