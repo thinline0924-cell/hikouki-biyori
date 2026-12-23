@@ -28,7 +28,7 @@ const START = {
     step('出力を ほんの少し前へ', '', 'thr', (S) => (S.sw.thr > 0.04 && S.sw.thr < 0.4) || run(S, 0), (H) => H.set('thr', 0.14)),
     on('mag', 'マグネトーを「両」へ', '', 3),
     step('はずみ車を 押しつづける', '「ヒューン」と高く鳴るまで', 'iner', (S) => S.en[0].fly > 0.9 || run(S, 0), (H, t, S) => H.hold('iner', S.en[0].fly < 0.95)),
-    step('「接続」を 押しつづける', '勢いをエンジンへ。かかるまで', 'eng', (S) => run(S, 0), (H, t, S) => { if (S.en[0].prim < 0.62) H.prime('prime'); if (S.en[0].fly < 0.12) { H.hold('eng', false); H.hold('iner', true); } else if (S.en[0].fly > 0.9 || S.sw.eng) { H.hold('iner', false); H.hold('eng', true); } }),
+    step('「接続」を 押しつづける', '勢いをエンジンへ。かかるまで', 'eng', (S) => run(S, 0), (H, t, S) => { if (S.en[0].prim < 0.62) H.prime('prime'); if (S.en[0].fly < 0.12) { H.hold('eng', false); H.hold('iner', true); } else if (S.en[0].fly > 0.9 || !S.sw.iner) { H.hold('iner', false); H.hold('eng', true); } }),
     step('油圧が 緑に入るのを待つ', '', null, (S) => S.en[0].oilP > 1.8),
   ],
   umineko: () => [
@@ -138,4 +138,13 @@ const STOP = (sp) => {
   return a;
 };
 export const PHASES = { start: '始動の手順', takeoff: '離陸の手順', cruise: '巡航の手順', land: '着陸の手順', stop: 'とめ方の手順' };
-export const listFor = (sp, phase) => ({ start: () => START[sp.id](), takeoff: () => TAKEOFF(sp), cruise: () => CRUISE(sp), land: () => LAND(sp), stop: () => STOP(sp) })[phase]();
+// 手順のこまかさ(設定)0:おまかせ 1:ふつう 2:本格。下の表は「自分の手でやる」スイッチ。のこりは整備士がすばやくすませる(auto)
+const KEEP = {
+  start: { hibari: ['bat', 'fuel', 'mag'], tonbo: ['fuel', 'mag', 'iner', 'eng'], kamome: ['bat', 'hook'], umineko: ['bat', 'fuel', 'start'], hakucho: ['bat', 'fuel', 'start1', 'start2'], tsubame: ['bat', 'start1', 'start2'], tanpopo: ['pilot', 'ign', 'b1'] },
+  takeoff: ['brake', 'gear'], cruise: ['thr', 'thr1'], land: ['gear', 'flap'], stop: ['brake', 'mix', 'mix1', 'cut1', 'tk', 'pilot'],
+};
+export const listFor = (sp, phase, lv = 2) => {
+  const L = ({ start: () => START[sp.id](), takeoff: () => TAKEOFF(sp), cruise: () => CRUISE(sp), land: () => LAND(sp), stop: () => STOP(sp) })[phase](); if (lv > 1) return L;
+  const k = phase === 'start' ? KEEP.start[sp.id] : KEEP[phase], mine = (s) => (lv || phase === 'stop' ? k.includes(s.key) : sp.balloon && phase === 'takeoff');
+  return L.filter((s) => s.key !== 'trim' && !/^油圧が/.test(s.t)).map((s) => ({ ...s, auto: phase === 'start' ? !mine(s) : !!s.act && !mine(s) }));
+};

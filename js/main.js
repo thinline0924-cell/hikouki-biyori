@@ -68,7 +68,7 @@ class App {
     this.lastH = S.hours; this.lastD = S.dist; this.touchT = -99; this.crashT = 0; this.setPhase(['start', 'takeoff', 'cruise'][mode]); this.assist = false; this.held = new Set(); this.fb = null; this.chaseYaw = null; this.moveHint = 0;
   }
   greet(mode) {
-    const sp = this.spec, first = !save.seen.intro; if (first) { save.seen.intro = 1; persist(); dialog.say(GEN, 'やあ、はじめましてだな。おれは整備士のゲン。\nこいつは「' + sp.name + '」。機嫌のいい日と、わるい日がある。'); if (mode === 0) dialog.say(GEN, '右上の手順書のとおりに、光っているスイッチを\n上から順にさわってごらん。わからなきゃ I キーで、おれがやるよ。', { life: 16 }); }
+    const sp = this.spec, first = !save.seen.intro; if (first) { save.seen.intro = 1; persist(); dialog.say(GEN, 'やあ、はじめましてだな。おれは整備士のゲン。\nこいつは「' + sp.name + '」。機嫌のいい日と、わるい日がある。'); if (mode === 0) dialog.say(GEN, ['始動は、おれがすませておくよ。\nきみは、かかる音を聞いていてくれ。', '光っているスイッチを、順にさわってごらん。\nこまかい所は、おれがとなりでやっておくよ。', '右上の手順書のとおりに、光っているスイッチを\n上から順にさわってごらん。わからなきゃ I キーで、おれがやるよ。'][save.set.steps], { life: 16 }); }
     else dialog.say(GEN, { asa: 'おはよう。朝の空気は、つばさによくなじむ。', hiru: 'いい雲が出てる。気をつけて、いっておいで。', yuu: '夕焼けは待ってくれないぞ。さあ、行こう。', yoru: '計器の明かりをつけるといい。星がきれいだ。' }[save.last.time] + (mode ? '' : '\n手順書は、右上に出してある。'));
     if (this.letter) dialog.say(GEN, `ついでに、手紙をひとつ頼まれてくれ。\n${this.letter.from}から、${this.letter.to}へ。\nとどけ先は「${this.dest().name}」。地図は X だ。`, { life: 14 });
   }
@@ -102,13 +102,14 @@ class App {
   keep(c, h) { const y = this.T.surface(c.position.x, c.position.z) + h; if (c.position.y < y) c.position.y = y; }
 
   // ---------- 手順書と整備士 ----------
-  setPhase(ph) { this.release(); this.phase = ph; this.steps = listFor(this.spec, ph); this.done = []; this.si = 0; this.sT = 0; clip.build(ph, this.steps, (i) => { const k = this.steps[i].key; if (k) this.lookAt(k); }); clip.shut(ph === 'land'); this.markT = -1; }
+  setPhase(ph) { this.release(); this.phase = ph; this.steps = listFor(this.spec, ph, save.set.steps); this.done = []; this.si = 0; this.sT = 0; clip.build(ph, this.steps, (i) => { const k = this.steps[i].key; if (k) this.lookAt(k); }); clip.shut(ph === 'land'); this.markT = -1; }
   get cur() { return this.steps[this.si]; }
+  get aim() { for (let i = this.si; i < this.steps.length; i++) if (!this.steps[i].auto) return this.steps[i]; } // つぎに自分の手でやること
   flow(dt) {
     const S = this.S; if (!this.cur) { this.phaseDone(); return; } this.sT += dt; if (this.phase === 'land' && !this.openedLand && !S.onG) { const n = this.near(); if (n.d < 3600 && S.agl < 380 && S.vs < 0 && S.airT > 80) { this.openedLand = 1; clip.shut(false); toast(`${n.s.name}が近い。着陸の手順をひらきました`); } else { if (this.markT) { this.markT = 0; clip.mark([], 0); } return; } }
-    if (this.cur.ok(S)) { this.release(); this.done[this.si] = 1; this.si++; this.sT = 0; if (this.t - (this.okT || 0) > 0.15 && !clip.isShut) this.audio.ui(1.5); this.okT = this.t; if (this.assist && this.cur?.key) this.lookAt(this.cur.key); }
-    if (this.markT !== this.si) { this.markT = this.si; clip.mark(this.done, this.si); }
-    if (this.assist && this.cur) { const st = this.cur; if (st.act) { if (this.sT > 0.75) st.act(this.H, this.sT - 0.75, S, dt); } else if (this.phase !== 'start' && this.phase !== 'stop') { this.setAssist(false); dialog.say(GEN, st.key === 'yoke' || !st.key ? 'よし、準備はできた。ここからは、機長の番だ。' : `つぎは「${st.t.replace(/ /g, '')}」。\nここは自分の手でやるのが、いちばん気持ちいい。`); } }
+    if (this.cur.ok(S)) { this.release(); this.done[this.si] = 1; this.si++; this.sT = 0; if (this.t - (this.okT || 0) > 0.15 && !clip.isShut) if (!this.steps[this.si - 1].auto) this.audio.ui(1.5); this.okT = this.t; if (this.assist && this.cur?.key && !this.cur.auto) this.lookAt(this.cur.key); }
+    const slow = this.cur?.auto && this.sT > 0.7, mk = this.si + (slow ? 0.5 : 0); if (this.markT !== mk) { this.markT = mk; clip.mark(this.done, this.si, slow); }
+    if (this.cur?.auto) { if (this.sT > 0.2) this.cur.act?.(this.H, this.sT - 0.2, S, dt); } else if (this.assist && this.cur) { const st = this.cur; if (st.act) { if (this.sT > 0.75) st.act(this.H, this.sT - 0.75, S, dt); } else if (this.phase !== 'start' && this.phase !== 'stop') { this.setAssist(false); dialog.say(GEN, st.key === 'yoke' || !st.key ? 'よし、準備はできた。ここからは、機長の番だ。' : `つぎは「${st.t.replace(/ /g, '')}」。\nここは自分の手でやるのが、いちばん気持ちいい。`); } }
     if (this.phase === 'stop' && !this.spec.balloon && S.en.length && Math.max(S.sw.thr, S.sw.thr1 || 0) > 0.5) this.setPhase('takeoff');
   }
   near() { let b = { d: 1e9 }; for (const s of [...this.course.strips, ...(this.spec.water ? this.SC.dk : [])]) { const d = Math.hypot(s.x - this.S.pos.x, s.z - this.S.pos.z); if (d < b.d) b = { d, s }; } return b; }
@@ -202,7 +203,7 @@ class App {
   step(dt) {
     const S = this.S, sp = this.spec; this.ctl.fly(dt); if (!this.crashT || S.crash === null) { const n = Math.min(5, Math.ceil(dt / 0.05)); for (let i = 0; i < n && !S.crash; i++) S.step(dt / n); } S.netto = S.lift; this.events(); if (S.crash) this.crash(S.crash); else { this.flow(dt); this.bells(); this.spots(); }
     this.craft.update(S, dt); if (this.view) { this.craft.root.position.copy(S.pos); this.craft.root.quaternion.copy(S.q); } this.cameras(dt); this.SC.update(dt, this.cam, S.pos); this.T.update(this.cam); this.sky.update(this.cam, S.pos, dt, Math.max(0, S.agl)); this.white = damp(this.white || 0, this.sky.inCloud(this.cam.position) * 0.8, 6, dt);
-    if (this.view === 0) { const k = this.sky, h = k.hemi; this.cockpit.update(dt, S.q, { sunDir: U.uSun.value, sunCol: k.sun.color, sunI: k.sun.intensity * (1 - this.white * 0.6), hemi: h.color, ground: h.groundColor, hemiI: h.intensity, map: k.env.texture, night: U.uNight.value }, { target: this.cur && !clip.isShut ? this.cur.key : null, hover: this.ctl.hover }); }
+    if (this.view === 0) { const k = this.sky, h = k.hemi; this.cockpit.update(dt, S.q, { sunDir: U.uSun.value, sunCol: k.sun.color, sunI: k.sun.intensity * (1 - this.white * 0.6), hemi: h.color, ground: h.groundColor, hemiI: h.intensity, map: k.env.texture, night: U.uNight.value }, { target: !clip.isShut && (this.cur?.auto && this.sT > 0.7 ? this.cur : this.aim)?.key || null, hover: this.ctl.hover }); }
     this.hud(dt); this.sound(dt); if ((this.saveT = (this.saveT || 0) + dt) > 20) { this.saveT = 0; this.bank(); }
   }
   draw() { const L = [{ scene: this.scene, camera: this.cam }]; if (this.view === 0) L.push({ scene: this.cockpit.scene, camera: this.cam2 }); this.R.frame(L, { white: this.white, expo: this.sky.t.expo }); if (this.wantPhoto) { this.wantPhoto = 0; this.photo(); } }

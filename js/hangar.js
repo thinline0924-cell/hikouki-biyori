@@ -14,7 +14,7 @@ const LANDS = { satoyama: ['#86a04c', '#a7b559', '#4f7440', 'broad'], kazan: ['#
 
 export class Hangar {
   constructor(renderer) {
-    this.scene = new THREE.Scene(); this.sky = new Sky(this.scene, renderer.r); this.cam = new THREE.PerspectiveCamera(36, 1, 0.5, 42000);
+    this.scene = new THREE.Scene(); this.sky = new Sky(this.scene, renderer.r); this.sky.near = true; this.cam = new THREE.PerspectiveCamera(36, 1, 0.5, 42000);
     this.yaw = 2.6; this.pitch = 0.05; this.spin = 0; this.zoom = 1; this.dist = 16; this.look = 0; this.lands = {};
   }
   land(id) { // コースごとの色で、まわりの丘と木を作る
@@ -35,11 +35,11 @@ export class Hangar {
   setCourse(course, time) { this.sky.set(time, course); if (this.cur) this.scene.remove(this.cur); this.cur = this.land(course.id); this.scene.add(this.cur); }
   setCraft(id, livery) {
     if (this.craft) this.scene.remove(this.craft.root); const sp = CRAFTS.find((c) => c.id === id); this.spec = sp; this.craft = new Craft(sp, livery); this.scene.add(this.craft.root); this.craft.setInside(false);
-    const S = this.S = new Sim(sp, FLAT, { id: 'menu', wind: [0, 0] }, null); S.place(0, 0, 0, false); if (sp.balloon) { S.envT = 96; S.pilotLit = 1; } S.bus = 13; S.sw.nav = 1; S.sw.bcn = 1; S.spoil = 0; this.craft.root.position.copy(S.pos); this.craft.root.quaternion.copy(S.q); this.pop = 0;
+    const S = this.S = new Sim(sp, FLAT, { id: 'menu', wind: [0, 0] }, null); S.place(0, 0, 0, false); if (sp.balloon) { S.envT = 96; S.pilotLit = 1; } S.bus = 13; S.sw.nav = 1; S.sw.bcn = 1; S.spoil = 0; this.craft.root.position.copy(S.pos); this.craft.root.quaternion.copy(S.q); this.pop = 0; this.base = sp.balloon ? S.pos.y : -Math.min(...sp.gear.slice(0, 3).map((g) => new THREE.Vector3(...g.p).applyQuaternion(S.q).y));
   }
   update(dt, w, h, box) { // box: 左右下の、画面のかくれている幅
     this.t = (this.t || 0) + dt; this.pop = damp(this.pop, 1, 5, dt); if (!this.drag) this.yaw += dt * 0.07; const [D, ly] = VIEW[this.spec.id], sc = Math.max(1, 1.45 * (box.h / box.w)); this.dist = damp(this.dist, D * this.zoom * sc, 4, dt); this.look = damp(this.look, ly, 4, dt);
-    const S = this.S; if (this.spec.balloon) S.sw.b1 = this.t % 7 < 0.9 ? 1 : 0, S.burn = S.sw.b1; this.craft.update(S, dt); this.craft.root.position.y = S.pos.y + (1 - this.pop) * 0.5;
+    const S = this.S; if (this.spec.balloon) S.sw.b1 = this.t % 7 < 0.9 ? 1 : 0, S.burn = S.sw.b1; this.craft.update(S, dt); this.craft.root.position.y = this.base + (1 - this.pop) * 0.5;
     const c = this.cam, y = this.craft.spec.sit * 0.7 + this.look, cp = Math.cos(this.pitch); c.position.set(Math.sin(this.yaw) * cp * this.dist, Math.max(0.5, y + Math.sin(this.pitch) * this.dist), -Math.cos(this.yaw) * cp * this.dist); c.lookAt(0, y, 0); c.aspect = w / h; c.setViewOffset(w, h, -box.dx, box.dy, w, h); c.updateProjectionMatrix(); c.updateMatrixWorld();
     this.sky.update(c, new THREE.Vector3(0, 2, 0), dt, 0);
   }

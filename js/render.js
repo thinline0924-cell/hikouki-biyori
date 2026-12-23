@@ -81,14 +81,31 @@ export function mat(o = {}) {
       f = f.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+dv*${dt[5].toFixed(3)}+dv2*${dt[5].toFixed(3)},.05,1.);`);
     }
     if (o.frag) f = f.replace('#include <color_fragment>', '#include <color_fragment>\n' + o.frag);
+    if (o.nrm) f = f.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=bump(normal,pnh);');
     if (o.fragLight) f = f.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + o.fragLight);
     f = f.replace('#include <fog_fragment>', (o.fragEnd || '') + (air ? 'gl_FragColor.rgb=atmo(gl_FragColor.rgb,vFv);' : ''));
     sh.fragmentShader = f;
   };
-  const key = JSON.stringify([air, dt, o.vHead, o.vert, o.vert2, o.fHead, o.frag, o.fragLight, o.fragEnd]);
+  const key = JSON.stringify([air, dt, o.vHead, o.vert, o.vert2, o.fHead, o.frag, o.fragLight, o.fragEnd, o.nrm]);
   m.customProgramCacheKey = () => key;
   return m;
 }
+// 機体の外板:板のつなぎ目・びょう(リベット)・すじ汚れ。羽布張りは、骨のふくらみと布のたるみ
+const SKH = `float pnh=0.; vec2 pnq; float pfx; float hsh(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5); }
+vec3 bump(vec3 N,float h){ vec3 sx=dFdx(vFv),sy=dFdy(vFv); vec3 a=cross(sy,N),b=cross(N,sx); float d=dot(sx,a); vec3 g=sign(d)*(dFdx(h)*a+dFdy(h)*b); return normalize(abs(d)*N-g); }`;
+const SKQ = `vec3 pn=abs(cross(dFdx(vLp),dFdy(vLp))); pnq=pn.x>pn.y&&pn.x>pn.z?vLp.zy:pn.y>pn.z?vLp.zx:vec2(1e3,0.); pfx=length(fwidth(vLp)); float sd=pn.z>pn.x&&pn.z>pn.y?0.:1.;`;
+const plate = (a, b, vary, riv) => ({ fHead: SKH, frag: `${SKQ}
+  { vec2 P=vec2(${a.toFixed(2)},${b.toFixed(2)}); vec2 g=pnq/P; vec2 d=abs(fract(g+.5)-.5)*P; float w=max(.0028,pfx*.55),fd=sd*smoothstep(.05,.008,pfx);
+    float ln=max(1.-smoothstep(w*.5,w*1.5,d.x),1.-smoothstep(w*.5,w*1.5,d.y))*fd; diffuseColor.rgb*=1.-ln*.3;
+    diffuseColor.rgb*=1.+(hsh(floor(g+.5*vec2(1.,1.)))-.5)*${(vary * 2).toFixed(3)}*sd;
+    vec2 r1=vec2(abs(d.x-.03),abs(fract(pnq.y/.055)-.5)*.055),r2=vec2(abs(fract(pnq.x/.055)-.5)*.055,abs(d.y-.03)); float rv=(1.-smoothstep(.004,.0075,min(length(r1),length(r2))))*sd*smoothstep(.007,.003,pfx)*${riv.toFixed(1)}; diffuseColor.rgb*=1.-rv*.22;
+    float st=texture2D(uNoise,vec2(pnq.x*.09,pnq.y*1.7)).r-.5; diffuseColor.rgb*=1.+st*.2*sd; pnh=-ln*.0016*smoothstep(.02,.006,pfx)+rv*.0008; }`, nrm: 1 });
+const cloth = { fHead: SKH, frag: `${SKQ}
+  { bool tp=pn.y>pn.x; float pr=tp?.34:.2,f=abs(fract(pnq.y/pr)-.5)*2.; float rb=smoothstep(.72,1.,f),fd=sd*smoothstep(.09,.02,pfx); pnh=(rb*.012-(1.-f)*(1.-f)*.006)*fd; diffuseColor.rgb*=1.+(rb*.1-.03)*fd;
+    float tape=(1.-smoothstep(.0,.012+pfx,abs(f-.88)))*fd; diffuseColor.rgb*=1.-tape*.14; float st=texture2D(uNoise,vec2(pnq.x*.1,pnq.y*1.2)).r-.5; diffuseColor.rgb*=1.+st*.26*sd; }`, nrm: 1 };
+// 籐(とう)あみ:よこの籐が、たての芯を ひと目ずつ まえ・うしろにくぐる
+const wick = { fHead: SKH, frag: `${SKQ}
+  { vec2 g=vec2((pn.x>pn.z?vLp.z:vLp.x)/.115,vLp.y/.042); float r=floor(g.y),y=fract(g.y),sg=cos(3.1416*(g.x+r)),h=sin(3.1416*y)*(.55+.45*sg),fd=smoothstep(.03,.006,pfx); diffuseColor.rgb*=mix(.8,(.42+.62*h)*(1.+(hsh(vec2(r,3.))-.5)*.22),fd); pnh=h*.007*fd; }`, nrm: 1 };
 // 部品に使う素材の一覧。外と操縦席(もや無し)で2組ある
 function matSet(air) {
   const b = (o) => mat({ vc: true, air, ...o }), d = (c, x, y, z, a, r, k) => (air ? [c, x, y, z, a, r] : [c, x * k, y * k, z * k, a * (k > 2 ? 0.75 : 1), r]); // 操縦席は目の前なので、もようを細かくする
@@ -105,6 +122,14 @@ function matSet(air) {
     rubber: b({ rough: 0.95, detail: [1, 9, 9, 9, 0.2, 0] }),
     cloth: b({ rough: 1, detail: [1, 30, 30, 30, 0.35, 0] }),
     smooth: b({ rough: 0.55, flat: false }),
+    skin: b({ physical: true, coat: 0.6, rough: 0.46, metal: 0.04, flat: false, detail: [0, 1.1, 1.1, 1.1, 0.12, 0.4], ...plate(0.92, 0.62, 0.03, 1) }),
+    alu: b({ rough: 0.34, metal: 0.82, flat: false, env: 1.15, detail: [0, 1.6, 1.6, 1.6, 0.1, 0.3], ...plate(0.62, 0.46, 0.16, 1) }),
+    fabric: b({ rough: 0.62, flat: false, detail: [1, 14, 14, 14, 0.1, 0.12], ...cloth }),
+    wicker: b({ rough: 0.7, flat: false, detail: [1, 9, 2, 9, 0.2, 0.1], ...wick }),
+    tire: b({ rough: 0.9, flat: false, detail: [0, 5, 5, 5, 0.35, 0] }),
+    hub: b({ rough: 0.36, metal: 0.75, flat: false, detail: [0, 4, 4, 4, 0.25, 0.4] }),
+    steel: b({ rough: 0.4, metal: 0.7, flat: false, detail: [0, 3, 3, 3, 0.25, 0.4] }),
+    win: b({ physical: true, coat: 1, rough: 0.12, metal: 0.1, flat: false, env: 1.7 }),
     glow: mat({ basic: true, vc: true, air }),
     glass: mat({ color: 0xbfd8de, vc: false, air, rough: 0.06, metal: 0, transparent: true, opacity: 0.2, depthWrite: false, env: 1.6, flat: false }),
   };
@@ -133,6 +158,7 @@ export class Kit {
     for (const x of t) o.p.push(x);
     return this;
   }
+  raw(m, col, p, n) { const o = (this.b[m] ||= { p: [], n: [], c: [] }); _c.set(col); for (let i = 0; i < p.length; i += 3) { o.p.push(p[i], p[i + 1], p[i + 2]); o.n.push(n[i], n[i + 1], n[i + 2]); o.c.push(_c.r, _c.g, _c.b); } return this; }
   box(m, c, s, p, r) { return this.add(m, c, new THREE.BoxGeometry(...s), p, r); }
   cyl(m, c, r1, r2, h, p, r, n = 12) { return this.add(m, c, new THREE.CylinderGeometry(r1, r2, h, n), p, r); }
   sph(m, c, R, p, s, n = 10) { return this.add(m, c, new THREE.SphereGeometry(R, n, Math.max(5, n * 0.7 | 0)), p, [0, 0, 0], s); }
