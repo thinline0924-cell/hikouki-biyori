@@ -10,6 +10,7 @@ import { Sim } from './sim.js';
 import { Cockpit, TIPS, STATIONS } from './cockpit.js';
 import { Audio } from './audio.js';
 import { Hangar } from './hangar.js';
+import { Fx, exhaust, puff } from './fx.js';
 import { listFor } from './checklist.js';
 import { save, persist, points, rank } from './save.js';
 import { Controls } from './controls.js';
@@ -23,7 +24,7 @@ const wait = (t = 0) => new Promise((r) => setTimeout(r, t));
 
 class App {
   constructor() {
-    this.R = new Renderer($('#view')); this.audio = new Audio(); this.scene = new THREE.Scene(); this.sky = new Sky(this.scene, this.R.r); this.hangar = new Hangar(this.R);
+    this.R = new Renderer($('#view')); this.audio = new Audio(); this.scene = new THREE.Scene(); this.sky = new Sky(this.scene, this.R.r); this.hangar = new Hangar(this.R); this.fx = new Fx(this.scene, 1700); this.shake = 0;
     this.cam = new THREE.PerspectiveCamera(62, 1, 1.2, 42000); this.cam2 = new THREE.PerspectiveCamera(62, 1, 0.03, 60);
     this.mode = 'load'; this.paused = false; this.auto = true; this.fps = 40; this.t = 0; this.ctl = new Controls(this); this.R.setQuality(save.set.quality); this.audio.on = !!save.set.sound; dialog.onChar = () => this.audio.click('tick');
     addEventListener('resize', () => this.resize()); this.resize();
@@ -39,8 +40,8 @@ class App {
     this.hangar.setCourse(c, L.time); this.hangar.setCraft(L.craft, save.paint[L.craft] || 'std'); menu(this); show('#menu', true); show('#hud', false); show('#touch', false); show('#mapWrap', false); document.body.classList.remove('flying');
   }
   menuBox() { // まん中の、機体が見える場所
-    const w = innerWidth, h = innerHeight; if (w <= 620) { const r = $('#mid').getBoundingClientRect(), H = r.height || h * 0.25; return { w, h: H * h / Math.max(1, h), dx: 0, dy: -(h / 2 - (r.top + H / 2)) * -1, hh: H }; }
-    const sm = w <= 900, l = sm ? 150 : 250, r = sm ? 250 : 340, b = h > 760 ? 205 : 170; return { w: (w - l - r) * 1.5, h: h - b * 0.4, dx: (l - r) / 2, dy: b * 0.36 };
+    const w = innerWidth, h = innerHeight; if (w <= 620) { const r = $('#mid').getBoundingClientRect(), H = r.height || h * 0.25; return { w, h: H, dx: 0, dy: h / 2 - (r.top + H * 0.6) }; }
+    const sm = w <= 900, l = sm ? 178 : 270, r = sm ? 250 : 340, b = h > 760 ? 205 : 170; return { w: w - l - r, h: h - b - 90, dx: (l - r) / 2, dy: b * 0.36 };
   }
 
   // ---------- 飛行のしたく ----------
@@ -63,9 +64,9 @@ class App {
   }
   place(mode) { // 0 冷えた機体 / 1 始動ずみ / 2 空の上
     const S = this.S, sp = this.spec, s = this.course.strips[0], d = this.SC.dk[0], air = mode === 2 ? (sp.balloon ? 260 : sp.glider ? 620 : sp.eng.jet ? 520 : 320) : 0;
-    S.reset(); Object.assign(S, { flew: 0, pi: undefined, apOn: 0, _i: 0, _t: undefined, y0: undefined, yaw: 0, spin: 0, maxG: 1, copilot: false, far: 0, ev: [] }); Object.assign(S.in, { el: 0, ai: 0, ru: 0, brake: 0 });
+    if (this.craft.torn) { this.craft.repair(); this.craft.torn = 0; } this.cockpit.crack(0); this.fx.clear(); this.wreckS = null; this.shake = 0; this.mendT = 0; this.mendK = ''; this.said = {}; S.reset(); Object.assign(S, { flew: 0, pi: undefined, apOn: 0, _i: 0, _t: undefined, y0: undefined, yaw: 0, spin: 0, maxG: 1, copilot: false, far: 0, ev: [] }); Object.assign(S.in, { el: 0, ai: 0, ru: 0, brake: 0 });
     if (sp.water && !air) S.place(d.x, d.z, d.ang, true); else S.place(s.x - s.dx * s.len * 0.42, s.z - s.dz * s.len * 0.42, s.ang, false, air); S.y0 = this.T.heightAt(s.x, s.z); if (mode) S.ready(!!air); if (air) S.flew = 1;
-    this.lastH = S.hours; this.lastD = S.dist; this.touchT = -99; this.crashT = 0; this.setPhase(['start', 'takeoff', 'cruise'][mode]); this.assist = false; this.held = new Set(); this.fb = null; this.chaseYaw = null; this.moveHint = 0;
+    this.soil = this.soilAt(); this.lastH = S.hours; this.lastD = S.dist; this.touchT = -99; this.crashT = 0; this.setPhase(['start', 'takeoff', 'cruise'][mode]); this.assist = false; this.held = new Set(); this.fb = null; this.chaseYaw = null; this.moveHint = 0;
   }
   greet(mode) {
     const sp = this.spec, first = !save.seen.intro; if (first) { save.seen.intro = 1; persist(); dialog.say(GEN, 'やあ、はじめましてだな。おれは整備士のゲン。\nこいつは「' + sp.name + '」。機嫌のいい日と、わるい日がある。'); if (mode === 0) dialog.say(GEN, ['始動は、おれがすませておくよ。\nきみは、かかる音を聞いていてくれ。', '光っているスイッチを、順にさわってごらん。\nこまかい所は、おれがとなりでやっておくよ。', '右上の手順書のとおりに、光っているスイッチを\n上から順にさわってごらん。わからなきゃ I キーで、おれがやるよ。'][save.set.steps], { life: 16 }); }
@@ -82,11 +83,11 @@ class App {
   preset(n) { const L = this.look, P = [[0, -0.2, 62], [0, -0.46, 46], [1.35, -0.12, 62], [-1.35, -0.12, 62], [0, -0.95, 58]][n - 1]; if (this.view) this.setView(0); L.ty = P[0]; L.tp = P[1]; L.tf = P[2]; }
   lookAt(key) { const c = this.cockpit.ctrl[key]; if (!c || this.view) return; const p = c.hit.getWorldPosition(new V3()).sub(this.cockpit.eye), L = this.look; L.ty = Math.atan2(-p.x, -p.z); L.tp = Math.atan2(p.y, Math.hypot(p.x, p.z)); if (key === 'yoke') { L.ty = 0; L.tp = -0.2; } else { L.ty *= 0.86; L.tp = L.tp * 0.86 - 0.02; } L.tf = 54; }
   cameras(dt) {
-    const S = this.S, c = this.cam, L = this.look, sp = this.spec; L.y = damp(L.y, L.ty, 9, dt); L.p = damp(L.p, L.tp, 9, dt); L.fov = damp(L.fov, L.tf, 7, dt); const calm = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 1;
+    const S = this.S, c = this.cam, L = this.look, sp = this.spec; L.y = damp(L.y, L.ty, 9, dt); L.p = damp(L.p, L.tp, 9, dt); L.fov = damp(L.fov, L.tf, 7, dt); const calm = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 1, sk = this.shake * calm, rs = () => (Math.random() - 0.5) * sk;
     if (this.view === 0) {
       const t = S.t, rough = (S.en[0]?.rough || 0) * 0.0009 + S.stall * 0.004 + (S.onG && !S.onW && !sp.balloon ? clamp(S.V / 30) * 0.0024 : 0) + (S.en.some((e) => e.crank) ? 0.0009 : 0); const g = clamp(S.nzA === undefined || S.onG || sp.balloon ? 0 : 1 - S.nzA, -2, 2);
       this.head.x = damp(this.head.x, -S.in.ai * 0.012, 3, dt); this.head.y = damp(this.head.y, g * 0.012, 4, dt); const j = calm * rough; const o = new V3(this.head.x + Math.sin(t * 61) * j, this.head.y + Math.sin(t * 73 + 1) * j, Math.sin(t * 47) * j * 0.5);
-      const e = this.cockpit.eye, sw = Math.sin(L.y); this.cam2.position.set(e.x + o.x - sw * 0.05, e.y + o.y, e.z + o.z); this.cam2.quaternion.setFromEuler(new THREE.Euler(L.p, L.y, 0, 'YXZ')); this.cam2.fov = L.fov * (innerWidth < innerHeight ? 1.25 : 1); this.cam2.updateProjectionMatrix(); this.cam2.updateMatrixWorld(); this.cockpit.camQ = this.cam2.quaternion;
+      const e = this.cockpit.eye, sw = Math.sin(L.y); this.cam2.position.set(e.x + o.x - sw * 0.05, e.y + o.y, e.z + o.z); this.cam2.quaternion.setFromEuler(new THREE.Euler(L.p + rs() * 0.05, L.y + rs() * 0.04, rs() * 0.06, 'YXZ')); this.cam2.fov = L.fov * (innerWidth < innerHeight ? 1.25 : 1); this.cam2.updateProjectionMatrix(); this.cam2.updateMatrixWorld(); this.cockpit.camQ = this.cam2.quaternion;
       c.position.copy(this.cam2.position).applyQuaternion(S.q).add(S.pos); c.quaternion.copy(S.q).multiply(this.cam2.quaternion); c.fov = this.cam2.fov; c.updateProjectionMatrix(); this.keep(c, 0.6); c.updateMatrixWorld(); return;
     }
     const D = CHASE[sp.id], up = sp.balloon ? 10 : 0, tgt = S.pos.clone(); tgt.y += up;
@@ -97,7 +98,7 @@ class App {
       const F = this.fb, far = F && F.p.distanceTo(tgt); if (!F || far > Math.max(D * 6, S.V * 7.5) || S.t - F.t > 16) { const v = S.vel.clone(), sp2 = v.length(); if (sp2 < 4) v.copy(S.fwd()).multiplyScalar(D * 0.35); else v.multiplyScalar(4.2 + Math.random()); const side = new V3(-v.z, 0, v.x).normalize().multiplyScalar((Math.random() < 0.5 ? -1 : 1) * D * (0.8 + Math.random() * 0.8)), p = tgt.clone().add(v).add(side); p.y += (Math.random() - 0.35) * D * 0.8; p.y = Math.max(p.y, this.T.surface(p.x, p.z) + 2.4); this.fb = { p, t: S.t }; }
       c.position.copy(this.fb.p); this.keep(c, 1.8); c.lookAt(tgt); const d = c.position.distanceTo(tgt); c.fov = damp(c.fov, clamp(2 * Math.atan(D * 0.95 * this.orb.z / d) / DEG, 7, 62), 5, dt);
     }
-    c.updateProjectionMatrix(); c.updateMatrixWorld();
+    if (sk > 0.02) { c.position.x += rs() * D * 0.03; c.position.y += rs() * D * 0.03; c.rotateZ(rs() * 0.03); } c.updateProjectionMatrix(); c.updateMatrixWorld();
   }
   keep(c, h) { const y = this.T.surface(c.position.x, c.position.z) + h; if (c.position.y < y) c.position.y = y; }
 
@@ -135,8 +136,8 @@ class App {
   events() {
     const S = this.S, A = this.audio, sp = this.spec; const once = (k, who, t) => { if (!this.hint[k]) { this.hint[k] = 1; dialog.say(who, t); } };
     for (const e of S.ev.splice(0)) switch (e.type) {
-      case 'cough': A.cough(); break; case 'start': toast(sp.eng.jet ? '火がともった。回転が上がっていく' : ['かかった!', 'ばふん、と煙をはいて、目をさました'][Math.random() * 2 | 0]); break;
-      case 'stop': if (this.phase === 'stop') break; this.hint['s' + e.why] = 0; if (!S.onG) once('s' + e.why, GEN, { mag: 'マグネトーが切れたぞ!「両」にもどすんだ。', fuel: '燃料がきていない。コックとポンプを見てくれ!', mix: '混合気がうすすぎて止まった。前へ押すんだ。', low: 'エンジンが止まった。まず機首を下げて、速度を守れ!' }[e.why] || 'エンジンが止まった。落ちついて、広い所へ。'); else toast({ mag: '点火が切れて、止まりました', fuel: '燃料がこなくて、止まりました', mix: '混合気がうすくて、止まりました', low: '回転が低すぎて、止まりました' }[e.why] || '止まりました'); break;
+      case 'cough': A.cough(); puff(this.fx, S, e.i, 0.45); break; case 'hit': this.hit(e); break; case 'strike': A.strike(); this.shake = Math.max(this.shake, 0.8); toast('プロペラが、地面をたたいた!'); break; case 'start': A.cough(1); puff(this.fx, S, e.i, 1); toast(sp.eng.jet ? '火がともった。回転が上がっていく' : ['かかった!', 'ばふん、と煙をはいて、目をさました'][Math.random() * 2 | 0]); break;
+      case 'stop': if (this.phase === 'stop') break; this.hint['s' + e.why] = 0; if (!S.onG) once('s' + e.why, GEN, { mag: 'マグネトーが切れたぞ!「両」にもどすんだ。', fuel: '燃料がきていない。コックとポンプを見てくれ!', mix: '混合気がうすすぎて止まった。前へ押すんだ。', low: 'エンジンが止まった。まず機首を下げて、速度を守れ!', broken: 'エンジンがいかれた! 機首を下げて、速度を守れ。\n広い所をさがすんだ。' }[e.why] || 'エンジンが止まった。落ちついて、広い所へ。'); else toast({ mag: '点火が切れて、止まりました', fuel: '燃料がこなくて、止まりました', mix: '混合気がうすくて、止まりました', low: '回転が低すぎて、止まりました', broken: 'エンジンが、こわれて止まりました' }[e.why] || '止まりました'); break;
       case 'hot': once('hot', GEN, 'エンジンが熱い。カウルをひらくか、\n出力をしぼって、少し機首を下げるんだ。'); break; case 'ice': once('ice', GEN, '音がにごってきたな。気化器に氷がついてる。\n「気化器温」を引いて、とかしてやれ。'); break;
       case 'hotstart': once('hs', GEN, 'うわっ、熱い始動だ! 燃料は、N1が 10%をこえてから。\n(すぐ「燃料」を切れば、だいじょうぶ)'); break; case 'startcut': A.click('tog', 0); break; case 'gearlock': A.click('tog', 0); toast('地上では、脚は上がりません(安全装置)'); break;
       case 'pilot': toast('ぽっ、と青い種火がともった'); A.click('btn'); break; case 'pilotout': toast('種火が消えました'); break; case 'release': A.release(); toast('カチン。索がはずれた'); break;
@@ -146,12 +147,12 @@ class App {
     }
   }
   touch(e) {
-    const S = this.S; if (e.water) this.audio.splash(clamp(e.vs / 2, 0.3, 1.4)); else if (this.spec.balloon) this.audio.thump(e.vs / 3); else { this.audio.tire(); this.audio.thump(e.vs / 4); } if (this.t - this.touchT < 15) return; this.touchT = this.t;
+    const S = this.S; if (e.water) this.audio.splash(clamp(e.vs / 2, 0.3, 1.4)); else if (this.spec.balloon) this.audio.thump(e.vs / 3); else { this.audio.tire(); this.audio.thump(e.vs / 4); } if (e.vs > 1.2 && !e.water) this.fx.dust(this.gpos(S), S.vel, 5, '#cfc6b4', 0.6); if (this.t - this.touchT < 15) return; this.touchT = this.t;
     const g = GRADES.find((q) => e.vs <= q[0]); save.landings++; const bestEver = save.softest === null || e.vs < save.softest; if (bestEver) save.softest = Math.max(0.01, e.vs); if (g === GRADES[0]) save.feather++; persist(); this.log.grade = `${g[1]}(毎秒 ${e.vs.toFixed(2)}m)`; big(g[1]); toast(`${g[2]}(毎秒 ${e.vs.toFixed(2)}m${bestEver && save.landings > 1 ? '・自己ベスト' : ''})`, 4); if (e.vs < 1) this.audio.jingle([0, 4, 7, 12, 16]);
   }
   stopped() {
     const S = this.S; save.crafts[this.spec.id] = 1; S.sw.spoil = 0; const d = this.dest(), R = this.spec.balloon ? 1500 : d.len / 2 + 260;
-    if (this.letter && Math.hypot(d.x - S.pos.x, d.z - S.pos.z) < R) { const l = this.letter; this.letter = null; save.letters[this.course.id] = (save.letters[this.course.id] || 0) + 1; show('#cLetter', false); this.audio.stamp(); toast('手紙をとどけました'); dialog.say(`${l.from} より`, l.body, { life: 18 }); } persist(); this.setPhase('stop'); clip.shut(false);
+    if (this.letter && Math.hypot(d.x - S.pos.x, d.z - S.pos.z) < R) { const l = this.letter; this.letter = null; save.letters[this.course.id] = (save.letters[this.course.id] || 0) + 1; show('#cLetter', false); this.audio.stamp(); toast('手紙をとどけました'); dialog.say(`${l.from} より`, l.body, { life: 18 }); } persist(); if (S.hurt) return; this.setPhase('stop'); clip.shut(false);
   }
   bells() {
     const S = this.S, sp = this.spec, R = sp.eng?.jet ? 90 : sp.balloon ? 110 : sp.eng?.n > 1 ? 62 : 48, B = this.SC.bells; if (this.chain && this.t > this.chainT) { if (this.chain > 3) toast(`風鈴 ${this.chain}つづき`); this.chain = 0; this.chips(); }
@@ -163,10 +164,45 @@ class App {
       const n = new Date(); save.spots[k] = { d: `${n.getMonth() + 1}/${n.getDate()}`, p: 0 }; this.log.spots.push(s.name); persist(); this.audio.stamp(); big(s.name, 1); dialog.say(`見どころ「${s.name}」`, s.text, { life: 14 }); this.chips(); }
   }
   chips() { const c = this.course; $('#cSpot b').textContent = `${c.spots.filter((s) => save.spots[c.id + ':' + s.id]).length}/6`; $('#cBell b').textContent = `${this.SC.bells.filter((b) => b.got).length}/${this.SC.bells.length}`; $('#cBell em').textContent = this.chain > 1 ? `${this.chain}つづき` : ''; }
-  crash(kind) {
-    if (this.crashT) return; this.crashT = this.t; this.S.vel.set(0, 0, 0); this.S.copilot = false; this.setAssist(false); $('#fade').classList.add('on'); if (kind === 'water') this.audio.splash(1.4); else this.audio.thump(1); this.chain = 0;
-    setTimeout(() => { if (this.mode !== 'fly') { $('#fade').classList.remove('on'); return; } this.bank(); this.place(1); this.chips(); dialog.clear(); dialog.say(GEN, kind === 'water' ? 'びしょぬれだな。ほら、手ぬぐい。\n機体は、もう乾かしておいたよ。' : 'けがはないか? ……ならいい。機体はおれが直しておいた。\n空は逃げないさ。お茶を飲んで、もう一度。'); this.step(0.001); $('#fade').classList.remove('on'); }, 1300);
+  // ---------- ぶつかったとき ----------
+  gpos(S, o = new V3()) { o.copy(S.pos); o.y = this.T.surface(o.x, o.z) + 0.2; return o; }
+  tear(k = 1) { // こわれた所を模型にうつし、もげた部品を飛ばす
+    const S = this.S, L = this.craft.hurt(S.dmg); this.craft.torn = 1; for (const { o, k: kind } of L) { o.position.applyQuaternion(S.q).add(S.pos); o.quaternion.copy(S.q); const v = S.vel.clone().multiplyScalar(0.72), out = o.position.clone().sub(S.pos).normalize(); v.addScaledVector(out, 3.5 * k); v.y = Math.max(v.y, 0) + (3 + Math.random() * 3.5) * k; this.fx.fling(o, v, kind === 'gear' ? 9 : 3.2); this.audio.crunch(0.8); } return L;
   }
+  hit(e) {
+    const S = this.S, D = S.dmg, p = new V3(e.x, e.y, e.z), k = e.sev, water = e.wat || e.part === 'water', fx = this.fx; p.y = Math.max(p.y, this.T.surface(p.x, p.z)); this.setAssist(false); this.shake = Math.max(this.shake, 0.25 + k); this.chain = 0;
+    if (water) { fx.water(p, S.vel, 18 + 26 * k | 0, 1 + k); this.audio.splash(0.6 + k); } else { fx.dust(p, S.vel, 6 + 12 * k | 0, this.soil, 0.7 + k * 0.7); fx.sparks(p, S.vel, 5 + 14 * k | 0); this.audio.crunch(k); } if (k > 0.25) fx.chips(p, S.vel, 2 + 7 * k | 0, this.craft.col); const L = this.tear();
+    if (e.part === 'nose' && k > 0.35) { this.cockpit.crack(1); this.audio.glass(); } const once = (id, who, t) => { if (!this.hint['d' + id]) { this.hint['d' + id] = 1; dialog.say(who, t, { life: 9 }); } };
+    const say = (t, sec) => { if ((this.said ||= {})[t] > this.t - 25) return; this.said[t] = this.t; toast(t, sec); }, wing = L.some((q) => q.k === 'wing'), side = e.part === 'wl' ? '左' : '右'; if (e.part === 'water') { once('w', GEN, '着水だ! あわてるな、機体はしばらく浮いてる。\nいま、舟を出すからな。'); }
+    else if (e.part === 'gear') say(this.spec.gear[e.i].k === 'float' ? 'フロートが、もげた!' : '脚が、折れた!'); else if (wing) { say(`${side}のつばさの先が、折れた!`, 4); once('wing', PAL, `${side}へかたむこうとするよ!\n桿を${side === '左' ? '右' : '左'}に当てて、ささえて!`); } else if (e.part === 'wl' || e.part === 'wr') say(D.wing[e.part === 'wl' ? 0 : 1] > 0.3 ? `${side}のつばさが、曲がった` : `${side}のつばさを、こすった`); else if (e.part === 'tail') say('尾を、ぶつけた'); else if (e.part === 'nose') say('機首を、ぶつけた!'); else if (e.part === 'belly') say('腹を、こすった!');
+    if (!S.crash && k > 0.2 && !S.ditch) once('any', GEN, 'おい、こすったな! ……飛べるなら、そのまま飛んでいい。\n舵の重さをたしかめて、静かにもどっておいで。');
+  }
+  // 大破:ばらばらになって、すべって止まるまでを外から見る
+  crash(kind) {
+    if (this.crashT) return; const S = this.S, D = S.dmg; if (kind === 'reset') { this.place(1); return; } this.crashT = this.t; S.copilot = false; this.setAssist(false); this.chain = 0; const v = S.vel.clone(), V = v.length(), p = this.gpos(S), fx = this.fx, wet = kind === 'water'; clip.shut(true);
+    if (this.view === 0) this.setView(1); this.orb.z = 0.92; this.orb.p = 0.24; this.orb.y += 0.55; this.shake = 1.6; D.nose = 1; D.belly = 1; D.tail = Math.max(D.tail, V > 40 ? 1 : 0.6); D.gear.fill(1); D.prop.fill(1); D.eng.fill(1); D.wing = V > 24 ? [1.2, 1.2] : S.bank > 0 ? [0.5, 1.2] : [1.2, 0.5]; for (const e of S.en) { e.broken = 1; e.run = 0; e.lit = 0; } S.hurt = 1; S.hitT = S.t; S.vel.multiplyScalar(0.55); S.vel.y = Math.abs(v.y) * 0.25; this.tear(1.25);
+    if (wet) { fx.water(p, S.vel, 90, 2.4); this.audio.splash(1.6); } else { fx.dust(p, S.vel, 46, this.soil, 2); fx.sparks(p, S.vel, 40); } fx.chips(S.pos, S.vel, 16, [...this.craft.col, '#8a5c3a']); this.audio.wreck(wet);
+    this.wreckS = { t: 0, wet, spin: (Math.random() < 0.5 ? -1 : 1) * (0.5 + V * 0.012), yaw: -S.heading * DEG, tilt: (Math.random() < 0.5 ? -1 : 1) * 0.2 };
+  }
+  wreck(dt) {
+    const S = this.S, w = this.wreckS, T = this.T; w.t += dt; S.t += dt; const g = w.wet ? 0 : T.surface(S.pos.x, S.pos.z), base = g + (w.wet ? -0.15 - Math.min(0.9, w.t * 0.1) + Math.sin(w.t * 1.7) * 0.12 : -(this.spec.belly || -0.6) * 0.8); S.vel.y -= 9.8 * dt; S.pos.addScaledVector(S.vel, dt); const down = S.pos.y <= base; if (down) { S.pos.y = damp(S.pos.y, base, 14, dt); if (S.vel.y < 0) S.vel.y *= -0.2; const f = Math.exp(-dt * (w.wet ? 2 : 1.15)); S.vel.x *= f; S.vel.z *= f; w.spin *= f; }
+    const V = S.V = S.ias = Math.hypot(S.vel.x, S.vel.z); w.yaw += w.spin * dt; const n = w.wet ? [0, 0] : T.slopeAt(S.pos.x, S.pos.z, 7), up = new V3(-n[0], 1, -n[1]).normalize(), q = new THREE.Quaternion().setFromUnitVectors(new V3(0, 1, 0), up).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(w.wet ? -0.12 : -0.05, w.yaw, w.tilt, 'YXZ'))); S.q.slerp(q, 1 - Math.exp(-dt * (down ? 6 : 1.5))); S.scrape = down && !w.wet ? clamp(V / 22) : 0; S.agl0 = 0; S.onG = true; for (const e of S.en) { e.rpm *= Math.exp(-dt * 2.4); e.n1 *= Math.exp(-dt); e.pf = 0; e.crank = 0; e.ang += e.rpm / 60 * 6.283 * dt; } S.stall = 0; S.burn = 0;
+    if (down && V > 4) { w.d = (w.d || 0) + dt * V; if (w.d > 1.6) { w.d = 0; const p = this.gpos(S); if (w.wet) this.fx.water(p, S.vel, 7, 1.1); else { this.fx.dust(p, S.vel, 3, this.soil, 1.2); this.fx.sparks(p, S.vel, 3); } } } this.orb.y += dt * 0.12;
+    if (w.t > 2.6 && !w.say) { w.say = 1; dialog.clear(); dialog.say(GEN, w.wet ? 'びしょぬれだな。ほら、手ぬぐい。\nけがはないか? ……なら、いい。' : 'おーい! けがはないか? ……ならいい。\n機体は直せる。人は、直せんからな。', { life: 9 }); } if (w.t > 4.8 && !w.end) { w.end = 1; this.mend(1); }
+  }
+  soilAt() { const S = this.S, T = this.T, s = this.course, p = S.pos; if (s.strips.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < q.len * 0.6)) return '#cdbf9f'; return { kazan: '#8d7a63', kyokoku: '#c08a5c', setsurei: p.y > 900 ? '#f2f5f8' : '#a89a7e', aurora: '#f0f4f8' }[s.id] || '#ad9a72'; }
+  damages() { // 修理メモ
+    const D = this.S.dmg, sp = this.spec, o = [], w = ['左', '右'], N = (i) => (sp.eng.n > 1 ? w[i] + 'の' : ''); D.wing.forEach((d, i) => { if (d >= 1) o.push([`${w[i]}のつばさ`, '先が折れた', 3]); else if (d > 0.3) o.push([`${w[i]}のつばさ`, '曲がった', 2]); else if (d > 0.02) o.push([`${w[i]}のつばさ`, 'すりきず', 1]); });
+    D.prop.forEach((d, i) => { if (d > 0.2) o.push([N(i) + 'プロペラ', sp.id === 'tonbo' ? '割れた' : 'ぐにゃりと曲がった', 3]); }); D.eng.forEach((d, i) => { if (d > 0.1) o.push([N(i) + 'エンジン', d > 0.7 ? '黒い煙。のせかえ' : '息が荒い', d > 0.7 ? 3 : 2]); }); const G = D.gear.filter((d) => d >= 1).length; if (G) o.push([sp.water ? 'フロート' : '脚', sp.water ? 'もげた' : `${G}本 折れた`, 3]);
+    for (const [k, n] of [['nose', '機首'], ['belly', '胴体の腹'], ['tail', '尾翼']]) if (D[k] > 0.05) o.push([n, D[k] > 0.8 ? 'つぶれた' : D[k] > 0.4 ? '大きくへこんだ' : 'へこみと、すりきず', D[k] > 0.8 ? 3 : D[k] > 0.4 ? 2 : 1]); if (this.S.ditch) o.push(['エンジン', '水をかぶった', 3]); return o;
+  }
+  mend(total) { // 修理の相談
+    if (this.mode !== 'fly' || sheetOpen()) return; const S = this.S, D = S.dmg, L = this.damages(), n = L.reduce((a, q) => a + q[2], 0), b = el('div', 'mend', `<h2>ゲンさんの修理メモ</h2><ul>${L.map((q) => `<li class="d${q[2]}"><b>${q[0]}</b><span>${q[1]}</span></li>`).join('') || '<li class="d1"><b>機体</b><span>すりきず</span></li>'}</ul><p>${total ? 'こいつは、ひと晩かかるな。……なに、朝までには元どおりだ。' : n > 6 ? 'ずいぶん派手にやったなあ。よくここまで、もたせた。' : n > 2 ? 'なに、これくらいなら、道具箱ひとつで足りる。' : 'かすりきずだ。つばをつけておけば、なおる。'}</p>`), g = el('div', 'btns'); this.paused = true; this.audio.ui(0.8); let go = 0;
+    const add = (t, f) => { const q = el('button', '', t); q.onclick = () => { go = 1; closeSheet(); this.paused = false; f(); }; g.append(q); }, wat = this.T.heightAt(S.pos.x, S.pos.z) < 0, flat = this.T.slopeAt(S.pos.x, S.pos.z, 20)[2] < 0.07;
+    if (!total && (wat ? this.spec.water : !this.spec.water && flat)) add('ここで直して、また飛ぶ', () => this.swap(() => { const h = S.heading, x = S.pos.x, z = S.pos.z; this.place(1); S.place(x, z, h, wat); S.y0 = this.T.heightAt(x, z); }));
+    add(total ? '直してもらって、もう一度' : '飛行場へ運んで、直してもらう', () => this.swap(() => this.place(1))); if (!total && !S.ditch && !D.gear.some((d) => d >= 1) && !D.prop.some((d) => d >= 1) && !S.hullOn) add('このまま飛ぶ', () => { S.stopT = 0; }); add('格納庫へもどる', () => this.home()); b.append(g); sheet(b, { small: 1, close: () => { if (!go) { this.paused = false; if (total || S.ditch) this.swap(() => this.place(1)); } } });
+  }
+  swap(f) { $('#fade').classList.add('on'); setTimeout(() => { if (this.mode === 'fly') { this.bank(); const v = this.wreckS ? 0 : this.view; f(); this.orb.z = 1; this.orb.y = 0; this.orb.p = 0.2; this.setView(v); this.chips(); dialog.clear(); dialog.say(GEN, this.spec.water ? 'よし、水もれなし。ぴかぴかだ。\n空も湖も、逃げないさ。もう一度、いこう。' : 'よし、直ったぞ。前より、まっすぐかもしれん。\n空は逃げないさ。お茶を飲んで、もう一度。'); this.audio.clank(); this.step(0.001); } $('#fade').classList.remove('on'); }, 620); }
 
   // ---------- ボタンやキーの働き ----------
   act(a) {
@@ -201,10 +237,15 @@ class App {
 
   // ---------- 毎コマ ----------
   step(dt) {
-    const S = this.S, sp = this.spec; this.ctl.fly(dt); if (!this.crashT || S.crash === null) { const n = Math.min(5, Math.ceil(dt / 0.05)); for (let i = 0; i < n && !S.crash; i++) S.step(dt / n); } S.netto = S.lift; this.events(); if (S.crash) this.crash(S.crash); else { this.flow(dt); this.bells(); this.spots(); }
+    const S = this.S, sp = this.spec; this.shake = damp(this.shake, 0, 3.2, dt); if (this.wreckS) { if (this.wreckS.t < 0.7) dt *= 0.4; this.wreck(dt); } else this.ctl.fly(dt); if (!this.wreckS) { const n = Math.min(5, Math.ceil(dt / 0.05)); for (let i = 0; i < n && !S.crash; i++) S.step(dt / n); } S.netto = S.lift; this.events(); if (S.crash) { if (!this.wreckS) this.crash(S.crash); } else { this.flow(dt); this.bells(); this.spots(); }
+    if (S.hurt && !this.wreckS) this.limp(dt); exhaust(this.fx, S, dt, save.set.smoke ?? 1); this.fx.soil = this.soil; this.fx.update(dt, this.T, S.env.wind);
     this.craft.update(S, dt); if (this.view) { this.craft.root.position.copy(S.pos); this.craft.root.quaternion.copy(S.q); } this.cameras(dt); this.SC.update(dt, this.cam, S.pos); this.T.update(this.cam); this.sky.update(this.cam, S.pos, dt, Math.max(0, S.agl)); this.white = damp(this.white || 0, this.sky.inCloud(this.cam.position) * 0.8, 6, dt);
     if (this.view === 0) { const k = this.sky, h = k.hemi; this.cockpit.update(dt, S.q, { sunDir: U.uSun.value, sunCol: k.sun.color, sunI: k.sun.intensity * (1 - this.white * 0.6), hemi: h.color, ground: h.groundColor, hemiI: h.intensity, map: k.env.texture, night: U.uNight.value }, { target: !clip.isShut && (this.cur?.auto && this.sT > 0.7 ? this.cur : this.aim)?.key || null, hover: this.ctl.hover }); }
     this.hud(dt); this.sound(dt); if ((this.saveT = (this.saveT || 0) + dt) > 20) { this.saveT = 0; this.bank(); }
+  }
+  limp(dt) { // こわれたまま動いているあいだ
+    const S = this.S; this.soil = this.soilAt(); if (S.hullOn && S.V > 5) { this.scT = (this.scT || 0) + dt * S.V; if (this.scT > 1.3) { this.scT = 0; for (const i in S.hc) { if (S.t - S.hc[i] > 0.1) continue; const h = this.spec.hull[i], p = new V3(h[0], h[1], h[2]).applyQuaternion(S.q).add(S.pos), wat = this.T.heightAt(p.x, p.z) < 0; p.y = this.T.surface(p.x, p.z) + 0.05; if (wat) this.fx.water(p, S.vel, 4, 0.8); else { this.fx.sparks(p, S.vel, 2); this.fx.dust(p, S.vel, 1, this.soil, 0.7); } } this.shake = Math.max(this.shake, 0.12); this.tear(); } }
+    const gv = S.vel.length(), still = (S.onG || S.hullOn || S.ditch) && (gv < 1.4 || (gv < 7 && S.hullOn && !S.en.some((e) => e.run) && (this.slowT = (this.slowT || 0) + dt) > 7)), key = JSON.stringify(this.damages()); this.mendT = still ? this.mendT + dt : 0; if (!still) this.slowT = 0; if (this.mendT > 1.7 && key !== this.mendK) { this.mendK = key; this.mend(0); }
   }
   draw() { const L = [{ scene: this.scene, camera: this.cam }]; if (this.view === 0) L.push({ scene: this.cockpit.scene, camera: this.cam2 }); this.R.frame(L, { white: this.white, expo: this.sky.t.expo }); if (this.wantPhoto) { this.wantPhoto = 0; this.photo(); } }
   hud(dt) {
@@ -217,7 +258,7 @@ class App {
   }
   loop(now) {
     requestAnimationFrame((t) => this.loop(t)); const real = (now - (this.lastT || now)) / 1000; this.lastT = now; const dt = clamp(real, 0.001, 0.2); if (this.hold) return; this.t += dt; dialog.update(dt); this.ctl.poll(dt);
-    if (this.mode === 'menu') { const b = this.menuBox(); this.hangar.update(Math.min(dt, 0.05), innerWidth, innerHeight, b); this.R.frame([{ scene: this.hangar.scene, camera: this.hangar.cam }], { expo: this.hangar.sky.t.expo, noRays: true }); this.audio.menu(); }
+    if (this.mode === 'menu') { const b = this.menuBox(); this.hangar.update(Math.min(dt, 0.05), innerWidth, innerHeight, b); this.R.frame([{ scene: this.hangar.scene, camera: this.hangar.cam }], { expo: this.hangar.sky.t.expo, noRays: true }); this.audio.hg = this.hangar.vol; this.audio.he = this.hangar.vol ? this.hangar.S.en : null; this.audio.menu(); }
     else if (this.mode === 'fly' && this.S) { if (!this.paused) { this.step(dt); this.draw(); this.pz = 0; } else if (!this.pz) { this.pz = 1; this.audio.ready && this.audio.frame(this.S, dt, { inside: true, dist: 1, dop: 1, wet: this.wet, radio: false, paused: true }); } this.tune(real); }
   }
   tune(real) { // 重いときは、画質をひとつ下げる

@@ -22,9 +22,10 @@ export function treeModel(kind) { const k = new Kit(); TREE[kind](k, false); ret
 
 // ---------- 煙・しぶき・湯気(GPUで動かす点の集まり) ----------
 let ptMat = null;
+export const ptH = { value: 800 }; // 粒の大きさのもと(画面の高さ)
 function particleMat() {
   return (ptMat ||= new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, uniforms: { ...U, uH: { value: 800 } },
+    transparent: true, depthWrite: false, uniforms: { ...U, uH: ptH },
     vertexShader: `attribute vec4 aS,aD; attribute vec3 aC; uniform float uTime,uH; varying vec4 vC; varying vec3 vFv; varying float vK,vR;
       void main(){ float t=fract(uTime/aS.y+aS.x); float r=aS.x*91.7; vec3 q=position+vec3(aD.x*t,aS.w*(t-.15*t*t),aD.y*t);
         q+=aD.z*(.25+t)*vec3(sin(r)+.4*sin(r*3.+t*5.),.35*sin(r*2.3),cos(r*1.7)+.4*cos(r*2.+t*4.)); 
@@ -45,7 +46,7 @@ export function emitter({ n = 40, life = 8, size = 20, rise = 60, drift = [10, 0
   g.boundingSphere = new THREE.Sphere(new V3(drift[0] / 2, rise / 2, drift[1] / 2), Math.hypot(drift[0], drift[1], rise) / 2 + area + areaY + spread * 2 + size);
   const m = new THREE.Points(g, particleMat()); m.renderOrder = 5; return m;
 }
-export const setPointScale = (h) => { particleMat().uniforms.uH.value = h; };
+export const setPointScale = (h) => { ptH.value = h; };
 
 // ---------- 見どころの模型 ----------
 const roof = (k, c, w, h, d, p, over = 0.6) => { const s = new THREE.Shape([new THREE.Vector2(-w / 2 - over, 0), new THREE.Vector2(w / 2 + over, 0), new THREE.Vector2(0, h)]), g = new THREE.ExtrudeGeometry(s, { depth: d + over * 2, bevelEnabled: false }); g.translate(0, 0, -d / 2 - over); k.add('matte', c, g, p); };
@@ -131,8 +132,8 @@ export class Scenery {
     const T = this.T; this.dk = this.course.docks.map(([x, z], i) => {
       const clear = (a, b) => { let m = 0; for (let q = 0; q < 12; q++) { const u = q / 12 * 6.283; for (let r = 60; r <= 900; r += 60) { if (T.heightAt(a + Math.cos(u) * r, b + Math.sin(u) * r) > -2.5) break; m += 1; } } return m; };
       const p = this.search(x, z, 900, (a, b) => (T.heightAt(a, b) > -4 ? -100 : clear(a, b) / 20));
-      // 離水する向き:いちばん長く水がつづく方向
-      let best = 0, ang = 0; for (let q = 0; q < 36; q++) { const u = q * 10, dx = Math.sin(u * PI / 180), dz = -Math.cos(u * PI / 180); let r = 0; while (r < 3000 && T.heightAt(p[0] + dx * r, p[1] + dz * r) < -2) r += 40; if (r > best) { best = r; ang = u; } }
+      // 離水する向き:水が長くつづき、その先に高い山がない方向(climb:飛びこえるのに要る のぼりの急さ。風に流されるぶん、幅をもたせて見る)
+      let best = 0, ang = 0, top = -1e9; for (let q = 0; q < 36; q++) { const u = q * 10, dx = Math.sin(u * PI / 180), dz = -Math.cos(u * PI / 180), at = (r, w) => T.heightAt(p[0] + dx * r - dz * w, p[1] + dz * r + dx * w), H = (r) => { const w = Math.min(170, 30 + r * 0.16); return Math.max(at(r, 0), at(r, w), at(r, -w)); }; let r = 0, climb = 0; while (r < 3000 && H(r) < -2) r += 40; for (let k = Math.max(r, 900); k < 4600; k += 60) climb = Math.max(climb, (H(k) + 35) / (k - 620)); const sc = Math.min(r, 1700) + r * 0.05 - 9000 * Math.max(0, climb - 0.085); if (sc > top) { top = sc; best = r; ang = u; } }
       return { x: p[0], z: p[1], ang, run: best, name: ['船着き場', 'むこう岸の浮き桟橋'][i] };
     });
   }
