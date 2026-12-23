@@ -18,7 +18,7 @@ export class Sky {
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), this.domeMat()); this.dome.scale.setScalar(38000); this.dome.frustumCulled = false; this.dome.renderOrder = -10;
     scene.add(this.dome);
     const s = this.sun = new THREE.DirectionalLight(0xffffff, 1); s.castShadow = true; s.shadow.mapSize.set(2048, 2048);
-    s.shadow.camera.near = 10; s.shadow.camera.far = 2600; s.shadow.bias = -0.0006; s.shadow.normalBias = 0.6;
+    s.shadow.camera.near = 10; s.shadow.camera.far = 2600; s.shadow.bias = -0.00008; s.shadow.normalBias = 0.1;
     scene.add(s, s.target);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1); scene.add(this.hemi);
     this.pm = new THREE.PMREMGenerator(renderer);
@@ -100,8 +100,8 @@ export class Sky {
   update(cam, focus, dt, alt) {
     U.uTime.value += dt; this.dome.position.copy(cam.position);
     // 影は自機のまわりだけ、くっきり
-    const R = this._r = damp(this._r || 160, clamp(60 + alt * 0.9, 70, 520), 1.5, dt), c = this.sun.shadow.camera;
-    if (Math.abs(c.right - R) > R * 0.06) { c.left = c.bottom = -R; c.right = c.top = R; c.updateProjectionMatrix(); this.sun.shadow.normalBias = R / 420; }
+    const R = this._r = damp(this._r || 160, this.near ? 24 : clamp(42 + alt * 0.95, 46, 520), 1.5, dt), c = this.sun.shadow.camera;
+    if (Math.abs(c.right - R) > R * 0.06) { c.left = c.bottom = -R; c.right = c.top = R; c.updateProjectionMatrix(); this.sun.shadow.normalBias = R / 700; }
     const s = U.uSun.value; this.sun.target.position.copy(focus); this.sun.position.copy(focus).addScaledVector(s, 1300);
   }
 }

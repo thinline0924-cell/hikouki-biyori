@@ -24,7 +24,7 @@ export class Controls {
   // ---------- 毎コマ:キーの状態を、操縦桿とレバーへ ----------
   fly(dt) {
     const A = this.app, S = A.S, sp = A.spec, W = S.sw, k = this.k, h = this.hold, c = S.in, f = (a, b) => (a ? 1 : 0) - (b ? 1 : 0); const pull = save.set.realPitch ? 1 : -1; let ai = f(k.ArrowRight || k.KeyD, k.ArrowLeft || k.KeyA), e = f(k.ArrowDown || k.KeyS, k.ArrowUp || k.KeyW) * pull, ru = f(k.KeyE || h.e, k.KeyQ || h.q); const G = this.pad; if (G) { ai += G.ai; e += G.el * pull; ru += G.ru; }
-    const sens = [0.5, 0.75, 1][save.set.sens], T = this.st, go = (n, t) => { const r = t ? 2.6 : 5; const d = t * (n === 'ru' ? 1 : sens) - T[n]; T[n] += clamp(d, -r * dt, r * dt); }; go('ai', clamp(ai, -1, 1)); go('el', clamp(e, -1, 1)); go('ru', clamp(ru, -1, 1));
+    const sens = [0.55, 0.85, 1][save.set.sens], T = this.st, go = (n, t) => { const r = t ? (n === 'ru' ? 3 : 6) : 8; const d = t * (n === 'ru' ? 1 : sens) - T[n]; T[n] += clamp(d, -r * dt, r * dt); }; go('ai', clamp(ai, -1, 1)); go('el', clamp(e, -1, 1)); go('ru', clamp(ru, -1, 1));
     const a = this.stick || this.yk; c.ai = a ? clamp(a.x, -1, 1) : T.ai; c.el = a ? clamp(a.y * (this.stick ? pull : 1), -1, 1) : T.el; c.ru = T.ru; c.brake = k.Space && !sp.balloon && S.onG ? 1 : 0; if (S.copilot && (Math.abs(c.ai) > 0.3 || Math.abs(c.el) > 0.3)) A.act('copilot');
     const up = k.KeyR || k.ShiftLeft || k.ShiftRight || (G && G.th > 0.1), dn = k.KeyF || (G && G.th < -0.1);
     if (sp.balloon) { const b = !!(k.Space && !dialog.cur || k.ShiftLeft || k.KeyR || h.fire), v = !!k.KeyF; if (b !== this.bf) { this.bf = b; A.set('b1', b ? 1 : 0); } if (v !== this.vf) { this.vf = v; A.set('vent', v ? 1 : 0, 1); } if (ru !== this.rf) { this.rf = ru; A.set('tl', ru < 0 ? 1 : 0); A.set('tr', ru > 0 ? 1 : 0); } }

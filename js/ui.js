@@ -65,7 +65,7 @@ export function journal(back) {
 }
 const K = (s) => s.split(' ').map((q) => `<kbd>${q}</kbd>`).join(' ');
 export function help(back) {
-  sheet(`<h2>操縦の手引き</h2><p>はじめてなら「ひばり」を選び、<b>手順書</b>(右上の紙)の上から順に、光っているスイッチをさわってください。むずかしい所は ${K('I')} で整備士のゲンさんが、離陸したあとは ${K('V')} で相棒が、かわってくれます。</p>
+  sheet(`<h2>操縦の手引き</h2><p>はじめてなら「ひばり」を選び、<b>手順書</b>(右上の紙)の上から順に、光っているスイッチをさわってください。こまかいスイッチは整備士がすませます(設定の「手順のこまかさ」で、すべて自分でやる「本格」にもできます)。むずかしい所は ${K('I')} で整備士のゲンさんが、離陸したあとは ${K('V')} で相棒が、かわってくれます。</p>
   <h3>スイッチとレバー</h3><table><tr><th>スイッチ・ボタン</th><td>クリック。始動ボタンなどは、押しているあいだだけ働きます</td></tr><tr><th>まわすつまみ</th><td>右半分をクリックで右へ、左半分で左へ。ホイールでも回ります</td></tr><tr><th>レバー・ノブ</th><td>つかんで上下に動かす。クリックだけで、はしからはしへ。2本ならんだレバーはいっしょに動き、${K('Alt')} を押しながらだと片方だけ</td></tr><tr><th>操縦桿</th><td>つかんで動かすと操縦。クリックでしまう(${K('U')})</td></tr><tr><th>まわりを見る</th><td>何もない所をつかんで動かす。${K('1 2 3 4 5')} で 前・計器・左・右・手もと。ホイールで近づく</td></tr></table>
   <h3>キーボード</h3><table><tr><th>${K('↑ ↓ ← →')}</th><td>操縦桿(${K('W A S D')} でも)。↓ で引く=機首が上がる(設定で逆にできます)</td></tr><tr><th>${K('Q E')}</th><td>ペダル。地上で向きをかえる、機体のすべりを直す</td></tr><tr><th>${K('R F')}</th><td>出力を 上げる・下げる(グライダーは エアブレーキを しまう・出す)</td></tr><tr><th>${K('T G')}</th><td>フラップを 下げる・上げる</td></tr><tr><th>${K('Y H')}</th><td>トリム 機首上げ・機首下げ</td></tr><tr><th>${K('L')} ${K('B')}</th><td>着陸脚 / ブレーキ。${K('Space')} は押しているあいだブレーキ</td></tr><tr><th>${K('P')}</th><td>自動操縦(いまの向きと高さを保つ。ある機体だけ)</td></tr><tr><th>${K('M N')}</th><td>ラジオ 電源 / 次の放送局</td></tr><tr><th>${K('Z X C')}</th><td>写真 / 地図 / 視点</td></tr><tr><th>${K('K J O')}</th><td>手順書をたたむ / 手帖 / 音を消す</td></tr><tr><th>${K('Esc')}</th><td>ひとやすみ</td></tr><tr><th>気球</th><td>${K('Space')} バーナー、${K('F')} 熱をぬく、${K('Q E')} かごを回す</td></tr></table>
   <h3>覚えておくと楽しいこと</h3><p><b>失速</b>:速度がおちすぎると、つばさが空気をつかめなくなります。桿を前にゆるめて、速度をもどします。<br><b>気化器の氷</b>:しめった空の中で出力をしぼると、エンジンの喉に氷がつきます。音がにごったら「気化器温」を引きます。<br><b>混合気</b>:高い所は空気がうすいので、燃料も少しうすくすると元気がもどります。<br><b>上昇気流</b>:光る綿毛が立ちのぼる所。グライダーはここで高さをかせぎます。<br><b>気球</b>:高さによって風の向きがちがいます。上がったり下がったりして、行きたい方の風をさがします。<br><b>風鈴</b>:続けて鳴らすと、音が階段をのぼっていきます。</p>`, { close: back });
@@ -73,6 +73,7 @@ export function help(back) {
 export function settings(app, back) {
   const box = el('div', '', '<h2>設定</h2>'), S = save.set; const row = (t, sub, opts, key, f) => { const r = el('div', 'row', `<div>${t}<small>${sub}</small></div>`), g = el('div', 'seg'); opts.forEach((o, i) => { const b = el('button', S[key] === i ? 'sel' : '', o); b.onclick = () => { S[key] = i; persist(); [...g.children].forEach((q, j) => q.classList.toggle('sel', j === i)); f?.(i); app.audio.ui(1 + i * 0.12); }; g.append(b); }); r.append(g); box.append(r); };
   row('操縦のたすけ', '「やさしい」は、すべりや傾きを自動で直します', ['本物', 'やさしい'], 'easy', (v) => { if (app.S) app.S.easy = !!v; });
+  row('手順のこまかさ', '「ふつう」は見せ場だけ自分の手で。「本格」はすべてのスイッチを順番どおりに', ['おまかせ', 'ふつう', '本格'], 'steps', () => { if (app.mode === 'fly') app.setPhase(app.phase); });
   row('↓キー・Sキーは', '本物の飛行機は、手前に引くと機首が上がります', ['機首を下げる', '引く(機首を上げる)'], 'realPitch');
   row('かじの効き', 'キーを押したときの動きの大きさ', ['おだやか', 'ふつう', 'するどい'], 'sens');
   row('画面のきれいさ', 'カクカクするときは「軽い」へ', ['軽い', 'ふつう', 'きれい'], 'quality', (v) => { app.auto = false; app.R.setQuality(v); app.resize(); });
@@ -83,7 +84,8 @@ export function settings(app, back) {
 // ---------- 手順書 ----------
 export const clip = {
   build(phase, steps, onPick) { this.steps = steps; $('#clipT').textContent = PHASES[phase]; const L = $('#clipL'); L.replaceChildren(...steps.map((s, i) => { const li = el('li', '', `${esc(s.t)}${s.s ? `<small>${esc(s.s)}</small>` : ''}`); li.onclick = () => onPick(i); return li; })); this.mark([], 0); },
-  mark(done, cur) { const L = $('#clipL').children; for (let i = 0; i < L.length; i++) { L[i].className = (done[i] ? 'ok' : i === cur ? 'now' : '') + (i > cur + 3 || (done[i] && i < cur - 2) ? ' hidden' : ''); } },
+  // slow:整備士の仕事に時間がかかっているときだけ、その行も見せる
+  mark(done, cur, slow) { const L = $('#clipL').children, V = this.steps.map((s, i) => i).filter((i) => !this.steps[i].auto || (slow && i === cur)); let c = V.findIndex((i) => i >= cur); if (c < 0) c = V.length; for (let i = 0; i < L.length; i++) { const n = V.indexOf(i); L[i].className = (done[i] ? 'ok' : n === c ? 'now' : '') + (this.steps[i].auto ? ' gen' : '') + (n < 0 || n > c + 3 || (done[i] && n < c - 2) ? ' hidden' : ''); } },
   shut(v) { $('#clip').classList.toggle('shut', v); }, get isShut() { return $('#clip').classList.contains('shut'); },
 };
 

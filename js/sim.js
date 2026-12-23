@@ -90,8 +90,8 @@ export class Sim {
     // 始動機
     let crank = 0;
     if (E.inertia) { // はずみ車を回して、つなぐ
-      if (W.iner) e.fly = clamp(e.fly + dt / 4.5); else if (!W.eng) e.fly = clamp(e.fly - dt * 0.03);
-      if (W.eng && e.fly > 0.05) { crank = e.fly > 0.1 ? 60 + 190 * e.fly : 0; e.fly = clamp(e.fly - dt * 0.24); }
+      if (W.iner) e.fly = clamp(e.fly + dt / 3); else if (!W.eng) e.fly = clamp(e.fly - dt * 0.03);
+      if (W.eng && e.fly > 0.05) { crank = e.fly > 0.1 ? 60 + 190 * e.fly : 0; e.fly = clamp(e.fly - dt * 0.15); }
     } else if ((mag === 4 || this.g('start', i)) && pw && this.volts > 8.6) crank = 200 * (this.volts / 12.4);
     if (crank && !e.crank) this.emit('crank', { i }); e.crank = crank;
     const cold = clamp(1 - e.oilT / 55), spark = mag >= 3 || (E.magAny && mag) ? 1 : mag ? 0.55 : 0;
@@ -170,7 +170,7 @@ export class Sim {
     const auto = this.pilot(dt), c = this.in, s = this.spec;
     let ai = c.ai, el = c.el, ru = c.ru;
     if (this.easy && !auto && !this.onG) { ru = clamp(ru + this.beta * 1.8, -1, 1); if (Math.abs(ai) < 0.05) ai = clamp(-this.bank * 0.7 + this.w.z * 0.2, -0.5, 0.5); else if (Math.abs(this.bank) > 0.95 && Math.sign(this.bank) === Math.sign(ai)) ai *= 0.1; el = clamp(el + (1 / Math.max(0.5, Math.cos(this.bank)) - 1) * 0.55, -1, this.alpha > s.as * 0.82 ? 0.1 : 1); }
-    const r = 1 - Math.exp(-dt * 9); this.st.ai += (ai - this.st.ai) * r; this.st.el += (el - this.st.el) * r; this.st.ru += (ru - this.st.ru) * r;
+    const r = 1 - Math.exp(-dt * 20); this.st.ai += (ai - this.st.ai) * r; this.st.el += (el - this.st.el) * r; this.st.ru += (ru - this.st.ru) * r;
     this.env.wind.copy(this.windAt(this.pos, _c)); const n = Math.max(1, Math.ceil(dt / 0.0045)), h = dt / n; for (let i = 0; i < n; i++) this.sub(h);
     if (this.q.x !== this.q.x) { this.crash = 'reset'; this.q.identity(); this.pos.set(0, 900, 0); this.vel.set(0, 0, 0); this.w.set(0, 0, 0); }
     this.after(dt);
@@ -180,7 +180,8 @@ export class Sim {
     const va = _a.copy(this.vel).sub(this.env.wind).applyQuaternion(iq), V = va.length(), u = Math.max(-va.z, 0.01), al = this.alpha = Math.atan2(-va.y, Math.max(u, 1.5)), be = this.beta = Math.atan2(va.x, Math.max(u, 3)), dens = this.env.dens, qd = 0.5 * RHO * dens * V * V;
     this.ias = u * Math.sqrt(dens); const gnd = Math.max(0, this.agl), span = s.span || 11;
     // 揚力:角度をつけすぎると失速
-    const fl = this.flap, as = s.as - fl * 0.02, CLl = s.cl0 + s.cla * al + fl * s.clf; let CL = CLl; const over = Math.abs(al) - as;
+    const fl = this.flap, as = s.as - fl * 0.02, CLl = s.cl0 + s.cla * al + fl * s.clf + (this.onG ? 0 : this.st.el * s.dl * clamp((this.ias / s.vs - 1.15) * 2.5)); // dl:桿を引いたとたんに、つばさの力がふえる(上下の動きを機敏に)
+    let CL = CLl; const over = Math.abs(al) - as;
     if (over > 0) { const top = s.cl0 * Math.sign(al) + s.cla * as + (al > 0 ? fl * s.clf : 0); CL = Math.sign(al) * (top * Math.exp(-over * 5) + 0.55 * Math.sin(2 * Math.min(Math.abs(al), 1.5)) * (1 - Math.exp(-over * 5))); }
     this.stall = V > 8 && !this.onG ? clamp(1 + over / 0.05) : 0; const icef = 1;
     CL *= 1 - this.spoil * (s.spL || 0.25); const kge = s.k * (1 - 0.5 * Math.exp(-gnd / span * 4.5));
