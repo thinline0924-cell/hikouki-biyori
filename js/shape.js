@@ -11,7 +11,7 @@ function mono(xs, ys) {
   return (x) => { let i = 0; while (i < n - 2 && x > xs[i + 1]) i++; const h = xs[i + 1] - xs[i], t = cl((x - xs[i]) / h), t2 = t * t, t3 = t2 * t; return ys[i] * (2 * t3 - 3 * t2 + 1) + m[i] * h * (t3 - 2 * t2 + t) + ys[i + 1] * (3 * t2 - 2 * t3) + m[i + 1] * h * (t3 - t2); };
 }
 // 点の格子(rows × cols)を面にする。pick(中心x,y,z,行,列) → [Kit, 素材, 色](null なら面を作らない)
-function grid(P, cols, closed, pick, xf) {
+export function grid(P, cols, closed, pick, xf) {
   const rows = P.length / cols, V = [], I = [], Q = []; if (xf) P.forEach((p) => p.applyMatrix4(xf)); P.forEach((p) => V.push(p.x, p.y, p.z));
   for (let r = 0; r < rows - 1; r++) for (let c = 0; c < cols - (closed ? 0 : 1); c++) { const a = r * cols + c, b = r * cols + (c + 1) % cols; I.push(a, b, a + cols, b, b + cols, a + cols); Q.push([a, b, a + cols, b + cols, r, c]); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(V, 3)); g.setIndex(I); g.computeVertexNormals(); const N = g.attributes.normal.array;
@@ -50,9 +50,9 @@ export function foil(k, m, col, sts, { a = 0, b = 1, cam = 0.02, N = 9, caps = [
   [0, R - 1].forEach((r, i) => { if (caps[i]) fan(k, m, cf, M.slice(r * w, r * w + w)); });
 }
 // ---------- 曲がった棒・脚・管 ---------- pts をなめらかにつなぐ。rad: [前後の半径, 左右の半径]
-export function limb(k, m, c, pts, rad, { n = 10, sub = 5, tear = 0, caps = 1 } = {}) {
+export function limb(k, m, c, pts, rad, { n = 10, sub = 5, tear = 0, caps = 1, ref } = {}) {
   const A = pts.map((p) => new V3(...p)), cv = new THREE.CatmullRomCurve3(A, false, 'centripetal'), T = (A.length - 1) * sub, P = [], t = new V3(), s = new V3(), f = new V3(), ez = new V3(0, 0, 1), ex = new V3(1, 0, 0);
-  for (let i = 0; i <= T; i++) { const u = i / T, o = cv.getPoint(u); cv.getTangent(u, t); f.copy(Math.abs(t.z) > 0.93 ? ex : ez); f.addScaledVector(t, -f.dot(t)).normalize(); s.copy(t).cross(f).normalize(); const q = u * (rad.length - 1), j = Math.min(rad.length - 1, q | 0), g = Math.min(rad.length - 1, j + 1), w = q - j, rc = rad[j][0] * (1 - w) + rad[g][0] * w, rt = rad[j][1] * (1 - w) + rad[g][1] * w; for (let e = 0; e < n; e++) { const h = e / n * PI * 2, C = Math.cos(h); P.push(o.clone().addScaledVector(f, C * rc).addScaledVector(s, Math.sin(h) * rt * (1 - tear * C))); } }
+  for (let i = 0; i <= T; i++) { const u = i / T, o = cv.getPoint(u); cv.getTangent(u, t); f.copy(ref || (Math.abs(t.z) > 0.93 ? ex : ez)); f.addScaledVector(t, -f.dot(t)).normalize(); s.copy(t).cross(f).normalize(); const q = u * (rad.length - 1), j = Math.min(rad.length - 1, q | 0), g = Math.min(rad.length - 1, j + 1), w = q - j, rc = rad[j][0] * (1 - w) + rad[g][0] * w, rt = rad[j][1] * (1 - w) + rad[g][1] * w; for (let e = 0; e < n; e++) { const h = e / n * PI * 2, C = Math.cos(h); P.push(o.clone().addScaledVector(f, C * rc).addScaledVector(s, Math.sin(h) * rt * (1 - tear * C))); } }
   const M = caps && [P.slice(0, n), P.slice(T * n, T * n + n)].map((q) => q.map((p) => p.clone())); grid(P, n, true, (x, y, z) => [k, m, typeof c === 'function' ? c(x, y, z) : c]); if (M) M.forEach((q) => fan(k, m, c, q));
 }
 // 流線形の支柱。両はしは太くひろがり、相手の面にとけこむ

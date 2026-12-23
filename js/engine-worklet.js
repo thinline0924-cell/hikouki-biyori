@@ -13,12 +13,16 @@ class Pipe { // 排気管:口もとで裏がえって返ってくる
 class EngineSynth extends AudioWorkletProcessor {
   static get parameterDescriptors() { const p = (name, defaultValue = 0) => ({ name, defaultValue, automationRate: 'k-rate' }); return [p('rpm'), p('load'), p('rough'), p('run'), p('crank'), p('gain'), p('n1'), p('ext'), p('dop', 1), p('fly')]; }
   constructor(o) {
-    super(); const c = this.c = { cyl: 4, blades: 2, pipe: 110, body: 600, max: 2700, radial: false, jet: false, prop: 1, ...(o.processorOptions || {}) }, R = Math.random;
+    super(); this.c = { cyl: 4, blades: 2, pipe: 110, body: 600, max: 2700, radial: false, jet: false, prop: 1, ...(o.processorOptions || {}) }; this.init();
+  }
+  init() {
+    const c = this.c, R = Math.random;
     this.v = { rpm: 0, load: 0, rough: 0, ext: 0, n1: 0, gain: 0, fly: 0 }; this.cy = 0; this.k = 0; this.wob = 0; this.wt = 0;
     this.ca = Float32Array.from({ length: c.cyl }, () => 1 + (R() - 0.5) * (c.radial ? 0.42 : 0.3)); this.ct = Float32Array.from({ length: c.cyl }, () => (R() - 0.5) * (c.radial ? 0.09 : 0.06)); // 気筒ごとの個性
     this.bk = [0, 1].map((i) => ({ x: 0, a: 0, b: 0, e: 0, nl: 0, p1: new Pipe(c.pipe * (1 + i * 0.07), 0.62, 0.42), p2: new Pipe(c.pipe * 2.63 * (1 - i * 0.05), 0.4, 0.55), m1: 0, m2: 0, o: 0 }));
-    const b = c.body / 600; this.body = [[62, 3.2, 1.5], [104 * b, 5, 1.35], [168 * b, 6, 1.0], [247 * b, 7, 0.75], [395 * b, 8, 0.5], [610 * b, 9, 0.32], [980 * b, 9, 0.2]].map((q) => [new Bq(q[0], q[1], q[2]), new Bq(q[0] * 1.037, q[1], q[2])]);
+    const b = c.body / 600; this.body = [[62, 3.2, 0.95], [104 * b, 5, 1.0], [168 * b, 6, 0.95], [247 * b, 7, 0.85], [395 * b, 8, 0.8], [610 * b, 9, 0.6], [980 * b, 9, 0.42]].map((q) => [new Bq(q[0], q[1], q[2]), new Bq(q[0] * 1.037, q[1], q[2])]);
     this.mech = [[1450, 9, 0.9], [2350, 12, 0.8], [3700, 14, 0.55], [5600, 12, 0.3]].map((q) => new Bq(...q)); this.intk = [new Bq(210 * b, 1.6, 1), new Bq(430 * b, 2.2, 0.7)];
+    this.pres = [0, 1].map(() => ({ l: 0, h: 0, f: [[430 * b, 1.1, 1], [820 * b, 1.3, 0.95], [1450, 1.5, 0.8], [2300, 1.6, 0.5]].map((q) => new Bq(...q)) })); // 小さなスピーカーでも聞こえる「ばたばた・ぶおん」の帯
     this.bp = R(); this.rp = 0; this.gp = 0; this.sp = 0; this.fp = 0; this.v1 = this.v2 = this.v3 = 0; this.vb = [0, 0]; this.vl = [0, 0]; this.tk = 0; this.te = 0; this.hp = [0, 0]; this.pop = 0; this.st = 0; this.cl = 0;
     this.j = [0, 0, 0, 0, 0, 0, 0, 0]; this.w = Float64Array.from({ length: 12 }, R); this.fl = 0; this.fl2 = 0; this.s1 = 0;
   }
@@ -26,11 +30,13 @@ class EngineSynth extends AudioWorkletProcessor {
     const L = outs[0][0], Rr = outs[0][1] || L, N = L.length, sr = sampleRate, c = this.c, v = this.v, run = P.run[0] > 0.5, crank = P.crank[0] > 0.5, dop = P.dop[0], q = 1 - Math.exp(-N / sr / 0.03);
     for (const k in v) v[k] += (P[k][0] - v[k]) * q; if (P.gain[0] < 1e-4 && v.gain < 1e-4) { L.fill(0); Rr.fill(0); return true; }
     const g0 = this.g ?? 0, g1 = v.gain; this.g = g1; this.wt -= N / sr; if (this.wt < 0) { this.wt = 0.05 + Math.random() * 0.12; this.wn = (Math.random() - 0.5) * 2; } this.wob += ((this.wn || 0) - this.wob) * 0.04;
-    c.jet ? this.jet(L, Rr, N, sr, run, dop, g0, g1) : this.piston(L, Rr, N, sr, run, crank, dop, g0, g1); return true;
+    c.jet ? this.jet(L, Rr, N, sr, run, dop, g0, g1) : this.piston(L, Rr, N, sr, run, crank, dop, g0, g1);
+    if (!Number.isFinite(L[N - 1] + Rr[N - 1])) { L.fill(0); Rr.fill(0); this.g = 0; this.init(); } return true; // 計算がこわれたら、はじめからやりなおす
   }
   piston(L, Rr, N, sr, run, crank, dop, g0, g1) {
     const c = this.c, { load, rough, ext } = this.v, rpm = this.v.rpm * (1 + this.wob * (0.004 + rough * 0.03)), rev = rpm / 60 * dop / sr, cyc = rev / 2, idle = Math.max(0, 1 - rpm / (c.max * 0.5)), M = rpm / c.max;
     const tr = Math.exp(-1 / (sr * (0.00042 + (1 - load) * 0.0006))), td = Math.exp(-1 / (sr * (0.0021 + (1 - load) * 0.0016))), kn = 1 - Math.exp(-TAU * (900 + load * 3200) / sr), muf = 1 - Math.exp(-TAU * (c.body * (1.1 + load * 1.7) + ext * 1500) / sr), ovr = run && load < 0.14 && M > 0.45 ? 1 : 0, em = Math.exp(-1 / (sr * 0.0022));
+    const hc = 1 - Math.exp(-TAU * 190 / sr), drv = 2.2 + idle * 3.2 + load * 0.8, pv = (0.5 + idle * 1.1 + load * 0.22) * (run ? 1 : 0.5);
     const H = c.blades > 2 ? 9 : 12, mt = Math.min(0.93, 0.3 + M * 0.6), ph = []; let ps = 0; for (let h = 1; h <= H; h++) { ph.push(Math.pow(mt, h * 1.25) * (h < 2 ? 0.75 : 1)); ps += ph[h - 1]; } const pg = c.prop * M * M * (0.2 + 0.8 * load) * (0.55 + ext * 0.35) / ps, vk = 0.05 + M * 0.06;
     for (let i = 0; i < N; i++) {
       const n1 = Math.random() * 2 - 1, n2 = Math.random() * 2 - 1;
@@ -39,7 +45,7 @@ class EngineSynth extends AudioWorkletProcessor {
         let a = run ? (0.3 + 0.7 * load) * this.ca[k] * (1 + (Math.random() - 0.5) * (0.16 + rough * 0.9 + idle * 0.5)) : crank || rpm > 30 ? 0.1 : 0; if (run && Math.random() < rough * 0.3 + idle * 0.035) a *= 0.2; if (ovr && Math.random() < 0.09) a += 0.5 + Math.random() * 0.6; // 息つき・アフターファイア
         b.x += a; this.te += 0.5 + Math.random() * 0.6; this.cl = 1; }
       let ex = 0, exL = 0, exR = 0; for (let s = 0; s < 2; s++) { const b = this.bk[s]; b.a = b.a * tr + b.x; b.x = 0; b.b = b.b * td + b.a * (1 - tr); b.e += 0.02 * (b.b - b.e); const p = b.b * 1.9 - b.e * 1.4; b.nl += kn * ((s ? n1 : n2) - b.nl); const x = p + b.b * b.nl * (0.5 + 1.1 * load + ext * 0.3);
-        const y = b.p1.p(x) * 0.6 + b.p2.p(x) * 0.5; b.m1 += muf * (y - b.m1); b.m2 += muf * (b.m1 - b.m2); const z = b.m2 + (b.m1 - b.m2) * 0.35 + (y - b.m1) * (0.05 + ext * 0.13); s ? (exR = z) : (exL = z); ex += z; }
+        const y = b.p1.p(x) * 0.6 + b.p2.p(x) * 0.5; { const e = this.pres[s]; e.l += hc * (y - e.l); const u = Math.tanh((y - e.l) * drv); e.h = 0; for (const q of e.f) e.h += q.p(u); } b.m1 += muf * (y - b.m1); b.m2 += muf * (b.m1 - b.m2); const z = b.m2 + (b.m1 - b.m2) * 0.35 + (y - b.m1) * (0.05 + ext * 0.13); s ? (exR = z) : (exL = z); ex += z; }
       // ---- 吸気の「ごうっ」と、弁・歯車・過給機
       const br = 0.5 + 0.5 * Math.cos(TAU * this.cy), it = (this.intk[0].p(n1) + this.intk[1].p(n1)) * br * (run ? load * 0.5 : 0) * (0.3 + M);
       this.tk += cyc * c.cyl * 2; if (this.tk >= 1) { this.tk -= 1; this.te += 0.35 + Math.random() * 0.5; } this.te *= em; let me = 0; const hit = this.te * n2; for (const m of this.mech) me += m.p(hit); me *= 0.11 * Math.min(1, rpm / 250) * (c.radial ? 1.25 : 1) * (1 - ext * 0.45);
@@ -53,7 +59,7 @@ class EngineSynth extends AudioWorkletProcessor {
       if (this.v.fly > 0.01) { const f = this.v.fly; this.fp += (70 + f * 640) / sr; const x = TAU * this.fp; sm += (Math.sin(x) * 0.7 + Math.sin(2.003 * x) * 0.35 + Math.sin(5.02 * x) * 0.16 + Math.sin(0.125 * x) * n1 * 0.35) * 0.07 * Math.sqrt(f); if (this.fp > 8000) this.fp -= 8000; }
       // ---- 機体の板が、いっしょにふるえる(中と外でちがう)
       const ds = ex * 0.34 + pr * 0.55 + it * 0.3 + hit * 0.05; let bL = 0, bR = 0; for (const m of this.body) { bL += m[0].p(ds); bR += m[1].p(ds); }
-      const up = 1 + idle * 1.5, dry = (0.52 + ext * 0.36) * up, wet = (0.72 - ext * 0.5) * up, mid = pr + it + me + gw + sm, xL = (exL * 0.85 + exR * 0.45) * dry + bL * wet + mid + vL, xR = (exR * 0.85 + exL * 0.45) * dry + bR * wet + mid + vR;
+      const up = 1 + idle * 1.5, dry = (0.52 + ext * 0.36) * up, wet = (0.72 - ext * 0.5) * up, mid = pr + it + me + gw + sm, pL = this.pres[0].h, pR = this.pres[1].h, xL = (exL * 0.85 + exR * 0.45) * dry + bL * wet + mid + vL + (pL * 0.8 + pR * 0.45) * pv, xR = (exR * 0.85 + exL * 0.45) * dry + bR * wet + mid + vR + (pR * 0.8 + pL * 0.45) * pv;
       this.hp[0] += 0.0022 * (xL - this.hp[0]); this.hp[1] += 0.0022 * (xR - this.hp[1]); const g = g0 + (g1 - g0) * i / N; L[i] = Math.tanh((xL - this.hp[0]) * 1.05) * g; Rr[i] = Math.tanh((xR - this.hp[1]) * 1.05) * g;
     }
   }

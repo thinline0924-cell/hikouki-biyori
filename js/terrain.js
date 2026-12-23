@@ -124,7 +124,7 @@ export class Terrain {
       lambert: true, uniforms: u,
       vHead: 'attribute vec4 aC; flat varying vec3 vCf; varying vec4 vCs;', vert: 'vCf=aC.rgb; vCs=aC;',
       fHead: 'flat varying vec3 vCf; varying vec4 vCs; uniform float uCS,uGr; float gCl;',
-      frag: `vec3 tb=mix(vCs.rgb,vCf,.6); tb*=tb;
+      frag: `vec3 tb=mix(vCs.rgb,vCf,.6*smoothstep(1.5,9.,vLp.y)); tb*=tb;
         vec3 gn=normalize(cross(dFdx(vLp),dFdy(vLp))); float st=smoothstep(.55,.85,1.-abs(gn.y)+.25);
         vec2 q=vLp.xz; float dd=length(vFv);
         float a1=texture2D(uNoise,q/61.).r,a2=texture2D(uNoise,q/9.).r,a3=texture2D(uNoise,q/370.).r,a4=texture2D(uNoise,q/2.3).g;
@@ -132,7 +132,10 @@ export class Terrain {
         float g1=(a1-.5)*.5+(a2-.5)*.55*smoothstep(1500.,100.,dd)+(a4-.5)*.22*smoothstep(160.,10.,dd)+(a3-.5)*.42;
         float g2=(s1-.5)*.55+(s2-.5)*.6;
         tb*=max(.2,1.+mix(g1,g2,st)*uGr);
-        tb*=mix(.62,1.,smoothstep(.2,3.2,vLp.y));
+        // 草地のむら:かれ草の黄み、しめった所の濃い緑、ところどころの土。水ぎわは、ぬれた砂から かわいた砂へ
+        float gr=clamp((tb.g-max(tb.r*.82,tb.b))*9.,0.,1.)*(1.-st); float dr=smoothstep(.5,.72,a3*.55+a1*.45),wt=smoothstep(.5,.3,a1*.6+a3*.4),so=smoothstep(.67,.8,a2*.45+a1*.55)*smoothstep(2600.,500.,dd);
+        tb=mix(tb,tb*vec3(1.42,1.06,.62),dr*gr*.6); tb=mix(tb,tb*vec3(.6,.82,.7),wt*gr*.7); tb=mix(tb,vec3(.29,.2,.11),so*gr*.42);
+        float sh=smoothstep(5.5,1.2,vLp.y+(a2-.5)*3.+(a1-.5)*4.)*step(-.5,vLp.y)*(1.-st); tb=mix(tb,mix(vec3(.52,.42,.27),tb,.35)*(.82+.4*a4),sh*.75); tb*=mix(.6,1.,smoothstep(.1,1.5,vLp.y+(a2-.5)));
         gCl=1.-uCS*smoothstep(.5,.68,texture2D(uNoise,q/8800.+uTime*vec2(.0009,.0004)).r);
         diffuseColor.rgb=tb;`,
       fragLight: 'reflectedLight.directDiffuse*=vCs.a*gCl;',

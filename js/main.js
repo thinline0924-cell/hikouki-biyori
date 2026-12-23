@@ -14,7 +14,7 @@ import { Fx, exhaust, puff } from './fx.js';
 import { listFor } from './checklist.js';
 import { save, persist, points, rank } from './save.js';
 import { Controls } from './controls.js';
-import { dialog, toast, big, polaroid, Chart, sheet, sheetOpen, closeSheet, journal, help, settings, clip, menu, show, el, dirName, hm, ms } from './ui.js';
+import { dialog, toast, big, polaroid, Chart, sheet, sheetOpen, closeSheet, journal, help, settings, clip, menu, show, el, dirName, hm, ms, ENGV } from './ui.js';
 import { $, clamp, damp, lerp, DEG, wrapPi } from './util.js';
 
 const V3 = THREE.Vector3, GEN = '整備士のゲンさん', PAL = '相棒のソラ';
@@ -26,11 +26,11 @@ class App {
   constructor() {
     this.R = new Renderer($('#view')); this.audio = new Audio(); this.scene = new THREE.Scene(); this.sky = new Sky(this.scene, this.R.r); this.hangar = new Hangar(this.R); this.fx = new Fx(this.scene, 1700); this.shake = 0;
     this.cam = new THREE.PerspectiveCamera(62, 1, 1.2, 42000); this.cam2 = new THREE.PerspectiveCamera(62, 1, 0.03, 60);
-    this.mode = 'load'; this.paused = false; this.auto = true; this.t = 0; this.ctl = new Controls(this); this.R.setQuality(save.set.quality); this.audio.on = !!save.set.sound; dialog.onChar = () => this.audio.click('tick');
+    this.mode = 'load'; this.paused = false; this.auto = true; this.t = 0; this.ctl = new Controls(this); this.R.setQuality(save.set.quality); this.audio.on = !!save.set.sound; this.audio.lv = ENGV[save.set.engv] ?? 1; dialog.onChar = () => this.audio.click('tick');
     addEventListener('resize', () => this.resize()); this.resize();
     document.addEventListener('visibilitychange', () => { if (document.hidden) { if (this.mode === 'fly' && !this.paused) this.pause(); this.audio.ac?.suspend(); } else this.audio.ac?.resume(); });
     $('#hud').addEventListener('click', (e) => { const a = e.target.closest('[data-act]')?.dataset.act; if (a) this.act(a); });
-    $('#dialog').addEventListener('click', () => dialog.tap()); $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet' || e.target.closest('[data-close]')) closeSheet(); });
+    $('#dialog').addEventListener('click', () => dialog.tap()); this.audio.silent = () => toast('音を出すには、キーボードかマウスを一度だけ押してください', 6); $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet' || e.target.closest('[data-close]')) closeSheet(); });
   }
   resize() { this.R.resize(); const w = innerWidth, h = innerHeight; for (const c of [this.cam, this.cam2]) { c.aspect = w / h; c.updateProjectionMatrix(); } setPointScale(this.R.rt.height); }
 

@@ -106,6 +106,26 @@ const cloth = { fHead: SKH, frag: `${SKQ}
 // 籐(とう)あみ:よこの籐が、たての芯を ひと目ずつ まえ・うしろにくぐる
 const wick = { fHead: SKH, frag: `${SKQ}
   { vec2 g=vec2((pn.x>pn.z?vLp.z:vLp.x)/.115,vLp.y/.042); float r=floor(g.y),y=fract(g.y),sg=cos(3.1416*(g.x+r)),h=sin(3.1416*y)*(.55+.45*sg),fd=smoothstep(.03,.006,pfx); diffuseColor.rgb*=mix(.8,(.42+.62*h)*(1.+(hsh(vec2(r,3.))-.5)*.22),fd); pnh=h*.007*fd; }`, nrm: 1 };
+// 操縦席の内ばり。目の前で見るので、しぼ(革のでこぼこ)・縫い目・織り目まで作る
+const INQ = `vec3 pn=abs(cross(dFdx(vLp),dFdy(vLp))); pnq=pn.x>pn.y&&pn.x>pn.z?vLp.zy:pn.y>pn.z?vLp.xz:vLp.xy; pfx=length(fwidth(vLp)); float nr=smoothstep(.0042,.0009,pfx);`;
+const GRAIN = `{ float g=min(texture2D(uNoise,pnq*43.).a*1.7,1.),n=texture2D(uNoise,pnq*1.3).r-.5,h=texture2D(uNoise,pnq*5.).r-.5; pnh+=(g*.00016+h*.0005)*nr; diffuseColor.rgb*=(1.+n*.36+h*.14)*mix(1.,.9+.12*g,nr); }`;
+const hide = { fHead: SKH, frag: INQ + GRAIN, nrm: 1 };
+const quilt = { fHead: SKH, frag: `${INQ} { float u=pnq.x/.068,f=fract(u),b=pow(max(sin(3.1416*f),0.),.55),fd=smoothstep(.02,.004,pfx); pnh+=b*.0065*fd; float e=min(f,1.-f)*.068; diffuseColor.rgb*=mix(1.,.62+.38*b,fd);
+  float st=(1.-smoothstep(.0009,.0018+pfx*.5,abs(e-.0055)))*step(.32,fract(pnq.y/.0088))*nr; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.62,.5,.33),st*.5); } ${GRAIN}`, nrm: 1 };
+const liner = { fHead: SKH, frag: `${INQ} { vec2 w=pnq/.0028; float v=sin(w.x*3.1416)*sin(w.y*3.1416); pnh+=v*.00022*nr; diffuseColor.rgb*=1.+v*.1*nr+(texture2D(uNoise,pnq*.9).r-.5)*.22;
+  float s=abs(fract(vLp.z/.36+.5)-.5)*.36,fd=smoothstep(.02,.004,pfx)*step(pn.z,max(pn.x,pn.y)); pnh-=.004*smoothstep(.035,.0,s)*fd; diffuseColor.rgb*=1.-.4*smoothstep(.004,.001,s)*fd; float st=(1.-smoothstep(.0008,.0018,abs(s-.009)))*step(.35,fract((pn.x>pn.y?vLp.y:vLp.x)/.01))*nr*step(pn.z,max(pn.x,pn.y)); diffuseColor.rgb*=1.-st*.35; }`, nrm: 1 };
+const carpet = { fHead: SKH, frag: `${INQ} { float g=texture2D(uNoise,pnq*3.1).g,r=texture2D(uNoise,pnq*7.).r; pnh+=(g+r*1.4)*.0012*nr; diffuseColor.rgb*=.62+.5*g*.8+.45*r; }`, nrm: 1 };
+const hammer = { fHead: SKH, frag: `${INQ} { float r=texture2D(uNoise,pnq*11.).r-.5,a=texture2D(uNoise,pnq*13.).a,n=texture2D(uNoise,pnq*.8).r-.5; pnh+=(r*.0007+a*.0002)*nr; diffuseColor.rgb*=(1.+n*.34)*(1.+r*.3*nr); }`, nrm: 1 };
+const tin = { fHead: SKH, frag: `${INQ} { vec2 P=vec2(.36,.27),d=abs(fract(pnq/P+.5)-.5)*P; float fd=smoothstep(.012,.003,pfx),ln=max(1.-smoothstep(.0012,.0028,d.x),1.-smoothstep(.0012,.0028,d.y))*fd; pnh-=ln*.0012; diffuseColor.rgb*=1.-ln*.45; vec2 q=vec2(abs(d.x-.012),abs(fract(pnq.y/.03)-.5)*.03),p=vec2(abs(fract(pnq.x/.03)-.5)*.03,abs(d.y-.012)); float rv=(1.-smoothstep(.0018,.0036,min(length(q),length(p))))*fd; pnh+=rv*.0007; diffuseColor.rgb*=1.+rv*.12+(texture2D(uNoise,pnq*vec2(.5,2.3)).r-.5)*.36; }`, nrm: 1 };
+// 家の壁と屋根。面の向きから「よこ・たて」を決めるので、どちらを向いた家でも もようがそろう
+const TOWN = `vec3 pn=normalize(cross(dFdx(vLp),dFdy(vLp))); float hl=length(pn.xz); vec2 dr=hl>.05?pn.xz/hl:vec2(0.,1.); vec2 pt=hl>.05?vec2(dot(vLp.xz,vec2(-dr.y,dr.x))*sign(dr.x+dr.y*.37),vLp.y/hl):vLp.xz; pfx=length(fwidth(vLp)); float tn=texture2D(uNoise,pt*.11).r-.5,tm=texture2D(uNoise,vLp.xz*.021+.4).r-.5;`;
+const tile = { fHead: SKH, frag: `${TOWN} { vec2 g=pt/vec2(.42,.5); float r=floor(g.y),x=fract(g.x),y=fract(g.y),fd=smoothstep(.26,.06,pfx),b=sin(3.1416*x); pnh=(b*.05+(1.-y)*.05)*fd; diffuseColor.rgb*=1.+(hsh(floor(g))-.5)*.3*fd; diffuseColor.rgb*=mix(1.,(.6+.46*b)*mix(1.12,.72,smoothstep(.72,1.,y)),fd); diffuseColor.rgb*=1.+tn*.5+tm*.3; }`, nrm: 1 };
+const board = { fHead: SKH, frag: `${TOWN} { float g=vLp.y/.27,y=fract(g),r=floor(g),fd=smoothstep(.2,.04,pfx); pnh=y*-.03*fd; diffuseColor.rgb*=1.-smoothstep(.86,.98,y)*.5*fd; diffuseColor.rgb*=1.+(hsh(vec2(r,floor(pt.x/2.3+r*.37)))-.5)*.2*fd; diffuseColor.rgb*=1.+(texture2D(uNoise,vec2(pt.x*.13,vLp.y*1.9)).r-.5)*.34+tn*.3; }`, nrm: 1 };
+const plaster = { fHead: SKH, frag: `${TOWN} diffuseColor.rgb*=1.+tn*.26+(texture2D(uNoise,vec2(pt.x*.9,vLp.y*.13)).r-.5)*.3;` };
+const stone = { fHead: SKH, frag: `${TOWN} { vec2 g=vec2(pt.x/.72,vLp.y/.38); g.x+=floor(g.y)*.5; vec2 d=abs(fract(g)-.5); float fd=smoothstep(.25,.05,pfx),e=smoothstep(.38,.49,max(d.x,d.y)); pnh=-e*.04*fd; diffuseColor.rgb*=(1.+(hsh(floor(g))-.5)*.36*fd)*(1.-e*.42*fd)*(1.+tn*.4); }`, nrm: 1 };
+// 稲:うえた列のすじと、育ちのむら
+const crop = { fHead: SKH, frag: `${TOWN} { float x=vLp.z/1.15,fd=smoothstep(.6,.12,pfx),b=.5+.5*cos(x*6.2832),n=texture2D(uNoise,vLp.xz*.31).r; diffuseColor.rgb*=mix(.92,mix(.5,1.14,smoothstep(.15,.7,b+(n-.5)*.7)),fd)*(.8+.4*texture2D(uNoise,vLp.xz*.027).r); }` };
+const thatch = { fHead: SKH, frag: `${TOWN} { float a=texture2D(uNoise,vec2(pt.x*.9,pt.y*.09)).r-.5,y=fract(pt.y/1.1); diffuseColor.rgb*=(1.+a*.7+tn*.4)*mix(1.,.76,smoothstep(.8,1.,y)*smoothstep(.4,.1,pfx)); }` };
 // 部品に使う素材の一覧。外と操縦席(もや無し)で2組ある
 function matSet(air) {
   const b = (o) => mat({ vc: true, air, ...o }), d = (c, x, y, z, a, r, k) => (air ? [c, x, y, z, a, r] : [c, x * k, y * k, z * k, a * (k > 2 ? 0.75 : 1), r]); // 操縦席は目の前なので、もようを細かくする
@@ -116,9 +136,10 @@ function matSet(air) {
     chrome: b({ rough: 0.18, metal: 1, flat: false, detail: [1, 20, 20, 20, 0.05, 0.12] }),
     brass: b({ rough: 0.34, metal: 0.95, flat: false, detail: [0, 9, 9, 9, 0.5, 0.5] }),
     matte: b({ rough: 0.92, detail: [0, 0.6, 0.6, 0.6, 0.22, 0] }),
-    crackle: b({ rough: 0.62, metal: 0.25, detail: d(3, 5.5, 5.5, 5.5, 0.5, 0.5, 6) }), // ちぢみ塗装(昔の計器盤)
+    crackle: b({ rough: 0.6, metal: 0.2, detail: [0, 5, 5, 5, 0.2, 0.4], ...hammer }), // ちぢみ塗装(昔の計器盤)
     wood: b({ rough: 0.55, detail: d(2, 0.55, 6, 6, 0.75, 0.3, 1.7) }),
-    leather: b({ rough: 0.66, flat: false, detail: d(3, 6, 6, 6, 0.55, 0.45, 5) }),
+    leather: air ? b({ rough: 0.66, flat: false, detail: d(3, 6, 6, 6, 0.55, 0.45, 5) }) : b({ rough: 0.7, flat: false, ...hide }),
+    quilt: b({ rough: 0.72, flat: false, ...quilt }), liner: b({ rough: 0.96, flat: false, ...liner }), carpet: b({ rough: 1, flat: false, ...carpet }), tin: b({ rough: 0.58, metal: 0.3, flat: false, ...tin }),
     rubber: b({ rough: 0.95, detail: [1, 9, 9, 9, 0.2, 0] }),
     cloth: b({ rough: 1, detail: [1, 30, 30, 30, 0.35, 0] }),
     smooth: b({ rough: 0.55, flat: false }),
@@ -130,6 +151,8 @@ function matSet(air) {
     hub: b({ rough: 0.36, metal: 0.75, flat: false, detail: [0, 4, 4, 4, 0.25, 0.4] }),
     steel: b({ rough: 0.4, metal: 0.7, flat: false, detail: [0, 3, 3, 3, 0.25, 0.4] }),
     win: b({ physical: true, coat: 1, rough: 0.12, metal: 0.1, flat: false, env: 1.7 }),
+    tile: b({ rough: 0.62, ...tile }), board: b({ rough: 0.85, ...board }), plaster: b({ rough: 0.95, ...plaster }), stone: b({ rough: 0.95, ...stone }), thatch: b({ rough: 1, ...thatch }),
+    crop: b({ rough: 1, ...crop }),
     glow: mat({ basic: true, vc: true, air }),
     glass: mat({ color: 0xbfd8de, vc: false, air, rough: 0.06, metal: 0, transparent: true, opacity: 0.2, depthWrite: false, env: 1.6, flat: false }),
   };
