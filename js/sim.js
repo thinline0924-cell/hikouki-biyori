@@ -16,16 +16,18 @@ export class Sim {
     this.reset();
   }
   reset() {
-    const s = this.spec, d = s.defaults || {};
+    const s = this.spec, d = s.defaults || {}; this.wheelOn = false;
     this.sw = { bat: 0, alt: 0, fuel: 0, pump: 0, mix: 0, thr: 0, prop: 1, mag: 0, cheat: 0, cowl: 1, flap: 0, gear: 1, trim: 0, brake: 1, pitot: 0, nav: 0, bcn: 0, ldg: 0, plight: 0.5, rad: 0, freq: 0.22, vol: 0.6, baro: 0.5, ap: 0, spoil: 0, hook: 0, wrud: 1, pilot: 0, vent: 0, iner: 0, eng: 0, start: 0, ...d };
     for (const e of ['1', '2']) if ((s.eng?.n || 0) > 1) for (const k of ['mix', 'thr', 'prop', 'mag', 'start', 'cut', 'cowl']) this.sw[k + e] = this.sw[k] ?? 0;
     this.en = [...Array(s.eng?.n || 0)].map(() => ({ rpm: 0, run: 0, pf: 0, prim: 0, fire: 0, fp: 0, oilT: 18, oilP: 0, cht: 18, egt: 18, map: 29.9, ice: 0, fly: 0, crank: 0, n1: 0, lit: 0, thrust: 0, rough: 0, flow: 0, ang: Math.random() * 6 }));
-    this.fuel = [0.86, 0.82]; this.batt = 0.9; this.volts = 0; this.bus = 0; this.amps = 0; this.vac = 0; this.gyro = 0; this.flap = 0; this.gear = 1; this.spoil = 0; this.wrud = 1;
+    this.repair(); this.fuel = [0.86, 0.82]; this.batt = 0.9; this.volts = 0; this.bus = 0; this.amps = 0; this.vac = 0; this.gyro = 0; this.flap = 0; this.gear = 1; this.spoil = 0; this.wrud = 1;
     this.gps = 0; this.crash = null; this.onG = true; this.onW = false; this.hold = 0; this.stall = 0; this.ias = 0; this.vs = 0; this.vsi = 0; this.nz = 1; this.beta = 0; this.alpha = 0; this.winch = 0; this.envT = 16; this.tank = [0.95, 0.95]; this.burn = 0; this.pilotLit = 0; this.touchVs = 0; this.airT = 0; this.stopT = 0; this.apH = 0; this.apA = 0; this.lean = [0, 0];
     this.vel.set(0, 0, 0); this.w.set(0, 0, 0); this.drift = 0; this.st.el = this.st.ai = this.st.ru = 0;
   }
   // 多発機は thr1, thr2 のように番号つき
   g(k, i) { const v = this.sw[k + (i + 1)]; return v === undefined ? this.sw[k] : v; }
+  // こわれぐあい。どれも 0:無傷 〜 1:だめ
+  repair() { const s = this.spec, n = s.eng?.n || 0; this.dmg = { wing: [0, 0], prop: Array(n).fill(0), eng: Array(n).fill(0), gear: (s.gear || []).map(() => 0), nose: 0, belly: 0, tail: 0 }; this.hurt = 0; this.scrape = 0; this.hullOn = 0; this.ditch = 0; this.hc = {}; for (const e of this.en || []) e.broken = 0; }
   place(x, z, headingDeg, onWater, air) {
     const s = this.spec, h = onWater ? 0 : this.T.heightAt(x, z);
     _q.setFromAxisAngle(new V3(0, 1, 0), -headingDeg * DEG); this.q.copy(_q);
@@ -74,7 +76,7 @@ export class Sim {
     const pw = this.bus > 0;
     // 動く部分
     if (s.flapManual || pw) { const d = W.flap - this.flap; this.flap += clamp(d, -dt * (s.flapManual ? 0.9 : 0.16), dt * (s.flapManual ? 0.9 : 0.16)); this.flapMov = !s.flapManual && Math.abs(d) > 0.004; } else this.flapMov = false;
-    if (s.retract) { const d = W.gear - this.gear, ok = pw || (E.jet ? this.en.some((e) => e.n1 > 0.4) : 0); this.gearMov = ok && Math.abs(d) > 0.001; if (ok) this.gear = clamp(this.gear + clamp(d, -dt / 4.2, dt / 4.2)); if (this.onG && this.agl < 1 && !W.gear && this.vel.length() < 25) { W.gear = 1; this.emit('gearlock'); } }
+    if (s.retract) { const d = W.gear - this.gear; let ok = pw || (E.jet ? this.en.some((e) => e.n1 > 0.4) : 0); if (this.hullOn) ok = 0; this.gearMov = ok && Math.abs(d) > 0.001; if (ok) this.gear = clamp(this.gear + clamp(d, -dt / 4.2, dt / 4.2)); if (this.onG && !this.hurt && this.agl < 1 && !W.gear && this.vel.length() < 25) { W.gear = 1; this.emit('gearlock'); } }
     this.spoil = damp(this.spoil, W.spoil, 6, dt); this.wrud = damp(this.wrud, W.wrud, 3, dt); if (W.spoil && s.eng?.jet && !this.onG && W.thr > 0.9) W.spoil = 0;
     this.en.forEach((e, i) => (E.jet ? this.jet(e, i, dt, pw) : this.piston(e, i, dt, pw)));
     // ジャイロ(姿勢儀などの、こま)
@@ -98,10 +100,10 @@ export class Sim {
     const best = 0.9 - 0.42 * clamp((1 - dens) * 2.4), need = 0.12 + cold * 0.42, flooded = e.prim > 1.75; e.flood = flooded;
     e.prim = Math.max(0, e.prim - dt * (e.run ? 0.25 : crank ? (mix < 0.1 ? 0.3 : 0.05) : 0.004));
     if (!e.run) {
-      if (crank && e.rpm > 90 && spark && e.fp > 0.4 && mix > 0.35 && e.prim > need && !flooded && thr < 0.7) { e.fire += dt * (0.55 + 0.5 * spark) * lerp(0.6, 1.3, clamp(e.prim)); if (e.fire > 0.35 && Math.random() < dt * 5) this.emit('cough', { i }); if (e.fire > 1) { e.run = 1; e.fire = 0; e.rpm = 480; this.emit('start', { i }); } }
+      if (crank && !e.broken && e.rpm > 90 && spark && e.fp > 0.4 && mix > 0.35 && e.prim > need && !flooded && thr < 0.7) { e.fire += dt * (0.55 + 0.5 * spark) * lerp(0.6, 1.3, clamp(e.prim)); if (e.fire > 0.35 && Math.random() < dt * 5) this.emit('cough', { i }); if (e.fire > 1) { e.run = 1; e.fire = 0; e.rpm = 480; this.emit('start', { i }); } }
       else e.fire = Math.max(0, e.fire - dt * 0.5);
     } else {
-      const why = !spark ? 'mag' : e.fp < 0.12 ? 'fuel' : mix < best * 0.42 ? 'mix' : e.rpm < 300 && !crank && e.t > 2 ? 'low' : 0;
+      if (this.dmg.eng[i] > 0.3 && Math.random() < dt * 0.012 * this.dmg.eng[i]) e.broken = 1; const why = e.broken ? 'broken' : !spark ? 'mag' : e.fp < 0.12 ? 'fuel' : mix < best * 0.42 ? 'mix' : e.rpm < 300 && !crank && e.t > 2 ? 'low' : 0;
       if (why) { e.run = 0; this.emit('stop', { i, why }); }
     }
     e.t = e.run ? (e.t || 0) + dt : 0;
@@ -109,15 +111,15 @@ export class Sim {
     const W2 = W.cheat > 0.5; e.ice = clamp(e.ice + (E.carb && e.run ? (W2 ? -0.06 : thr < 0.4 && !this.onG ? 0.0065 : -0.01) : -0.02) * dt); 
     const dm = mix - best, mf = clamp(1 - (dm > 0 ? dm * dm * 0.9 : dm * dm * 7)), lean = dm < -0.18 ? clamp((-dm - 0.18) * 4) : 0;
     const hot = clamp((e.cht - 235) / 30), tp = 0.05 + 0.95 * Math.pow(clamp(thr), 0.85);
-    const pf = e.run * tp * dens * mf * (spark < 1 ? 0.8 : 1) * (1 - e.ice * 0.65) * (W2 ? 0.9 : 1) * (1 - hot * 0.25) * lerp(1, 0.78, cold * thr); e.pf = damp(e.pf, pf, 5, dt);
-    e.rough = damp(e.rough, e.run * clamp((spark < 1 ? 0.35 : 0) + lean + e.ice * 0.8 + cold * 0.25 + hot * 0.3 + (E.radial ? 0.12 : 0.05)), 2, dt);
+    const pf = e.run * tp * dens * mf * (spark < 1 ? 0.8 : 1) * (1 - e.ice * 0.65) * (W2 ? 0.9 : 1) * (1 - hot * 0.25) * lerp(1, 0.78, cold * thr) * (1 - this.dmg.eng[i] * 0.45); e.pf = damp(e.pf, pf, 5, dt);
+    e.rough = damp(e.rough, e.run * clamp((spark < 1 ? 0.35 : 0) + lean + e.ice * 0.8 + cold * 0.25 + hot * 0.3 + (E.radial ? 0.12 : 0.05) + this.dmg.prop[i] * 0.55 + this.dmg.eng[i] * 0.4), 2, dt);
     // 回転数
     const load = 0.86 + 0.17 * clamp(V / s.cruise); let tgt;
     if (e.run) { const free = E.idle + (E.max - E.idle) * Math.pow(clamp((e.pf / Math.max(0.3, dens) - 0.045) * 1.07), 0.62) * load; tgt = E.cs ? Math.min(free * 1.18, lerp(E.max * 0.6, E.max, this.g('prop', i))) : free * (0.94 + 0.06 * dens); }
     else tgt = Math.max(crank, V > s.vs * 0.9 ? V * E.mill * (E.cs ? this.g('prop', i) : 1) : 0);
     e.rpm += (tgt - e.rpm) * (1 - Math.exp(-dt * (e.run ? (e.rpm < 600 ? 1.6 : 2.6) : crank ? 5 : e.rpm > 300 ? 1.1 : 1.9))); if (e.rpm < 2 && tgt < 1) e.rpm = 0;
     e.map = damp(e.map, 29.9 * dens * (e.rpm > 150 ? 0.34 + 0.66 * tp : 1), 4, dt);
-    const P = E.kw * 1000 * e.pf * clamp(e.rpm / E.max * 1.08, 0, 1.02) * 0.8, T0 = E.stat; e.thrust = P / Math.hypot(Math.max(V, 0), E.kw * 800 / T0) - (e.run ? 0 : clamp(e.rpm / 900) * V * V * 0.028 * E.kw / 100);
+    const P = (1 - this.dmg.prop[i] * 0.5) * E.kw * 1000 * e.pf * clamp(e.rpm / E.max * 1.08, 0, 1.02) * 0.8, T0 = E.stat; e.thrust = P / Math.hypot(Math.max(V, 0), E.kw * 800 / T0) - (e.run ? 0 : clamp(e.rpm / 900) * V * V * 0.028 * E.kw / 100);
     // 温度と圧力
     e.oilT = damp(e.oilT, e.run ? 62 + 34 * e.pf : this.env.temp, e.run ? 0.02 : 0.004, dt); e.cht = damp(e.cht, e.run ? 95 + 185 * e.pf - this.g('cowl', i) * 38 * (0.4 + e.pf) - V * 0.3 : this.env.temp, e.run ? 0.035 : 0.012, dt);
     e.oilP = damp(e.oilP, clamp(e.rpm / 1000, 0, 1.15) * (4.2 + cold * 1.7), 2.2, dt); e.egt = damp(e.egt, e.run ? 470 + 230 * (1 - clamp(Math.abs(dm + 0.06) * 1.7)) + 60 * thr : this.env.temp, 0.5, dt);
@@ -130,13 +132,13 @@ export class Sim {
     const W = this.sw, E = this.spec.eng, cut = this.g('cut', i), st = this.g('start', i), thr = this.g('thr', i), fuel = W.fuel && this.fuel.some((f) => f > 0.003) && (W.pump && pw || e.n1 > 0.4);
     e.crank = st && pw && e.n1 < 0.5 ? 1 : 0; if (st && e.n1 > 0.5) { if (W['start' + (i + 1)] !== undefined) W['start' + (i + 1)] = 0; this.emit('startcut', { i }); }
     e.fp = damp(e.fp, fuel ? 1 : 0, 2, dt);
-    if (!e.lit && cut && fuel && W.ign && pw && e.n1 > 0.04) { e.lit = 1; e.hs = e.n1 < 0.13; this.emit('start', { i }); if (e.hs) this.emit('hotstart', { i }); }
-    if (e.lit && (!cut || !fuel)) { e.lit = 0; this.emit('stop', { i, why: 'fuel' }); }
+    if (!e.lit && !e.broken && cut && fuel && W.ign && pw && e.n1 > 0.04) { e.lit = 1; e.hs = e.n1 < 0.13; this.emit('start', { i }); if (e.hs) this.emit('hotstart', { i }); }
+    if (!e.lit && e.broken) e.hs = 0; if (e.lit && (!cut || !fuel || e.broken)) { e.lit = 0; this.emit('stop', { i, why: 'fuel' }); }
     if (e.hs && e.n1 > 0.3) e.hs = 0; e.run = e.lit;
     const tgt = e.lit ? (e.hs ? 0.17 : 0.52 + 0.48 * thr) : e.crank ? 0.23 : clamp(this.ias / 900, 0, 0.12), k = e.lit ? 0.16 + e.n1 * 0.65 : e.crank ? 0.28 : 0.13;
     e.n1 += (tgt - e.n1) * (1 - Math.exp(-dt * k)); e.rpm = e.n1 * 100; e.pf = clamp((e.n1 - 0.45) / 0.55);
     e.egt = damp(e.egt, e.lit ? (e.hs ? 930 : 430 + 270 * e.pf + 150 * smooth(0.45, 0.2, e.n1)) : this.env.temp, 0.6, dt); e.oilT = damp(e.oilT, e.lit ? 70 + 20 * e.pf : this.env.temp, 0.03, dt); e.oilP = damp(e.oilP, clamp(e.n1 * 2.2) * 4, 2, dt); e.cht = e.oilT;
-    e.thrust = E.stat * Math.pow(e.pf, 1.45) * Math.pow(this.env.dens, 0.8) * (1 - this.ias / 620); e.flow = e.lit * (70 + 420 * e.pf); for (const k2 of [0, 1]) this.fuel[k2] = Math.max(0, this.fuel[k2] - e.flow * dt / 3600 / 2 / E.cap); e.rough = 0; e.ang += e.n1 * 200 * dt;
+    e.thrust = (1 - this.dmg.eng[i] * 0.5) * E.stat * Math.pow(e.pf, 1.45) * Math.pow(this.env.dens, 0.8) * (1 - this.ias / 620); e.flow = e.lit * (70 + 420 * e.pf); for (const k2 of [0, 1]) this.fuel[k2] = Math.max(0, this.fuel[k2] - e.flow * dt / 3600 / 2 / E.cap); e.rough = this.dmg.eng[i] * 0.6; e.ang += e.n1 * 200 * dt;
   }
 
   // ---------- 自動操縦(向き・高さを保つ) ----------
@@ -176,7 +178,7 @@ export class Sim {
     this.after(dt);
   }
   sub(dt) {
-    const s = this.spec, W = this.sw, m = s.m, q = this.q, w = this.w, iq = _q.copy(q).invert();
+    const s = this.spec, W = this.sw, m = s.m, q = this.q, w = this.w, dm = this.dmg, iq = _q.copy(q).invert();
     const va = _a.copy(this.vel).sub(this.env.wind).applyQuaternion(iq), V = va.length(), u = Math.max(-va.z, 0.01), al = this.alpha = Math.atan2(-va.y, Math.max(u, 1.5)), be = this.beta = Math.atan2(va.x, Math.max(u, 3)), dens = this.env.dens, qd = 0.5 * RHO * dens * V * V;
     this.ias = u * Math.sqrt(dens); const gnd = Math.max(0, this.agl), span = s.span || 11;
     // 揚力:角度をつけすぎると失速
@@ -186,13 +188,13 @@ export class Sim {
     this.stall = V > 8 && !this.onG ? clamp(1 + over / 0.05) : 0; const icef = 1;
     CL *= 1 - this.spoil * (s.spL || 0.25); const kge = s.k * (1 - 0.5 * Math.exp(-gnd / span * 4.5));
     const CD = s.cd0 + kge * CL * CL + fl * fl * s.cdf + this.spoil * (s.spD || 0.06) + (s.retract ? this.gear * 0.02 : 0) + (over > 0 ? Math.min(over, 0.6) * 0.9 : 0) + Math.abs(be) * 0.12;
-    const L = qd * s.S * CL, D = qd * s.S * CD, F = _b.set(0, 0, 0), vd = _r.copy(va).multiplyScalar(V > 0.1 ? 1 / V : 0);
+    const dw = this.dmg.wing, wl = this.wl(0), wr = this.wl(1), ws = wl + wr, L = qd * s.S * CL * (1 - ws * 0.13), D = qd * s.S * (CD + ws * 0.012 + this.dmg.belly * 0.006 + this.dmg.nose * 0.006), F = _b.set(0, 0, 0), vd = _r.copy(va).multiplyScalar(V > 0.1 ? 1 / V : 0);
     F.addScaledVector(vd, -D); const lx = 0, ly = -vd.z, lz = vd.y; F.x += lx * L; F.y += ly * L; F.z += lz * L; F.x -= qd * s.S * 0.55 * Math.sin(be);
     let th = 0; for (const e of this.en) th += e.thrust; F.z -= th;
     // かじの効き(速いほどよく効く。プロペラ後流のぶん地上でも少し効く)
-    const kw = V / s.vref, wash = this.en.length && !s.eng.jet ? clamp(th / s.eng.stat / this.en.length) * 0.16 : 0, k = Math.min(kw * kw * dens, 4), ke = k + wash, kd = Math.max(kw * dens, 0.05), st = this.st, eff = 1 - this.stall * 0.45 * (over > 0 ? 1 : 0);
-    const A = s.A, ax = ke * A * (s.E * st.el + 0.1 * W.trim) - k * A * (al - s.a0) - kd * s.Dq * w.x - fl * k * A * 0.012;
-    let az = -k * s.Ai * st.ai * eff + k * s.Lb * be - kd * s.Dp * w.z, ay = -k * s.Nb * be - ke * s.Ru * st.ru - kd * s.Dr * w.y + k * s.Ad * st.ai;
+    const kw = V / s.vref, wash = this.en.length && !s.eng.jet ? clamp(th / s.eng.stat / this.en.length) * 0.16 : 0, k = Math.min(kw * kw * dens, 4), ke = k + wash, kd = Math.max(kw * dens, 0.05), st = this.st, eff = (1 - this.stall * 0.45 * (over > 0 ? 1 : 0)) * (1 - ws * 0.22), te = 1 - this.dmg.tail * 0.35;
+    const A = s.A, ax = ke * A * (s.E * st.el * te + 0.1 * W.trim) - k * A * (al - s.a0) - kd * s.Dq * w.x - fl * k * A * 0.012;
+    let az = -k * s.Ai * st.ai * eff + k * s.Lb * be - kd * s.Dp * w.z + k * s.Ai * 0.42 * (wl - wr), ay = -k * s.Nb * be - ke * s.Ru * st.ru - kd * s.Dr * w.y + k * s.Ad * st.ai + k * 0.5 * (wl - wr);
     if (over > 0) az += Math.sin(this.t * 2.1) * over * 5; if (!this.easy && !s.eng?.jet && this.en.length) { const tq = (this.en[0].pf + (this.en[1]?.pf ?? this.en[0].pf)) / 2; ay += tq * (s.tq ?? 0.05) * (1.2 - Math.min(kw, 1)); }
     if (this.en.length > 1) ay += (this.en[1].thrust - this.en[0].thrust) * (s.engX || 2) / (m * s.ry * s.ry); // 片方だけだと曲がる
     w.x += ax * dt; w.y += ay * dt; w.z += az * dt;
@@ -201,13 +203,14 @@ export class Sim {
     if (W.hook && s.glider && this.winch > 0) { const wx = this.wp[0] - this.pos.x, wy = this.wp[1] - this.pos.y, wz = this.wp[2] - this.pos.z, d = Math.hypot(wx, wy, wz), pull = this.winch * clamp((30 - V) * 0.6 + 2, 0, 7.5); acc.x += wx / d * pull; acc.y += wy / d * pull; acc.z += wz / d * pull; if (d < 130 || -wy / Math.hypot(wx, wz) > 2.6) { W.hook = 0; this.winch = 0; this.emit('release', { auto: 1 }); } }
     // 車輪・そり・フロート
     let on = false, onW = false; const pts = s.gear, nP = pts.length, T = this.T; _c.set(0, 0, 0); let tx = 0, ty = 0, tz = 0;
-    for (const p of pts) {
-      if (p.k === 'wheel' && s.retract && this.gear < 0.9) continue;
+    for (let gi = 0; gi < nP; gi++) {
+      const p = pts[gi]; if (dm.gear[gi] >= 1 || (p.k === 'wheel' && s.retract && this.gear < 0.9)) continue;
       const rw = _r.set(p.p[0], p.p[1], p.p[2]).applyQuaternion(q), X = this.pos.x + rw.x, Y = this.pos.y + rw.y, Z = this.pos.z + rw.z, gh = T.heightAt(X, Z), wat = gh < 0.0, sf = wat ? 0 : gh, pen = sf - Y;
-      if (pen <= 0) continue; if (wat && p.k !== 'float') { if (!this.crash) { this.crash = 'water'; } continue; }
+      if (pen <= 0) continue; if (wat && p.k !== 'float') { this.wet(V); acc.x -= this.vel.x * 0.5 / nP; acc.z -= this.vel.z * 0.5 / nP; continue; }
       on = true; if (wat) onW = true;
       // 点の速度 = 重心の速度 + 回転
       const ww = _a.copy(w).applyQuaternion(q), vx = this.vel.x + ww.y * rw.z - ww.z * rw.y, vy = this.vel.y + ww.z * rw.x - ww.x * rw.z, vz = this.vel.z + ww.x * rw.y - ww.y * rw.x;
+      if (this.legHit(gi, p, vx, vy, vz, pen, wat, X, Z)) continue;
       const ks = m * G / nP / (p.k === 'float' ? 0.22 : 0.11), cs = 2 * Math.sqrt(ks * m / nP) * (p.k === 'float' ? 0.75 : 0.42), fn = clamp(ks * pen - cs * vy, 0, m * 60 / nP);
       const f = this.fwd(new V3()); f.y = 0; f.normalize(); const sg = p.p[2] > 0 ? 1 : -1; // 前輪と尾輪では、切る向きが逆
       let sa = p.steer ? sg * st.ru * p.steer * (1 / (1 + V * 0.06)) : 0; if (p.k === 'float' && wat) sa = p.steer ? sg * st.ru * 0.5 * this.wrud : 0;
@@ -218,13 +221,49 @@ export class Sim {
       const Fx = fx * fl2 - fz * fs, Fz = fz * fl2 + fx * fs; acc.x += Fx / m; acc.y += fn / m; acc.z += Fz / m; tx += rw.y * Fz - rw.z * fn; ty += rw.z * Fx - rw.x * Fz; tz += rw.x * fn - rw.y * Fx;
     }
     if (on) { const t = _a.set(tx, ty, tz).applyQuaternion(iq); w.x += t.x / (m * s.rx * s.rx) * dt; w.y += t.y / (m * s.ry * s.ry) * dt; w.z += t.z / (m * s.rz * s.rz) * dt; w.multiplyScalar(1 - dt * (V < 3 ? 1.5 : 0.25)); }
-    if (on && !this.onG) { this.touchVs = -this.vel.y; if (this.airT > 4) this.emit('touch', { vs: -this.vel.y, water: onW, bank: this.bank, spd: V }); else this.emit('bump', { vs: -this.vel.y, water: onW }); }
+    if (on && !this.onG) { this.touchVs = -this.vel.y; if (this.airT > 4 && this.t - (this.hitT ?? -99) > 4) this.emit('touch', { vs: -this.vel.y, water: onW, bank: this.bank, spd: V }); else this.emit('bump', { vs: -this.vel.y, water: onW }); }
     if (!on && this.onG) this.liftT = this.t; this.onG = on; this.onW = onW;
-    // 胴体や翼が地面にあたった
-    for (const p of s.hull) { const rw = _r.set(p[0], p[1], p[2]).applyQuaternion(q), gh = T.surface(this.pos.x + rw.x, this.pos.z + rw.z); if (this.pos.y + rw.y < gh - 0.25 && !this.crash) { if (V > 9 || this.vel.y < -4) this.crash = 'ground'; else { this.vel.multiplyScalar(0.98); this.pos.y += 0.02; } } }
-    this.vel.addScaledVector(acc, dt); this.pos.addScaledVector(this.vel, dt); this.nz = damp(this.nz, on ? 1 + (acc.y) / G : this.nzA, 14, dt);
-    const wl = w.length(); if (wl > 1e-6) q.multiply(_q.setFromAxisAngle(_a.copy(w).divideScalar(wl), wl * dt)).normalize();
+    this.hullHit(dt, acc, V);
+    this.vel.addScaledVector(acc, dt); this.pos.addScaledVector(this.vel, dt); this.nz = damp(this.nz, on || this.hullOn ? 1 + (acc.y) / G : this.nzA, 14, dt);
+    const wn = w.length(); if (wn > 1e-6) q.multiply(_q.setFromAxisAngle(_a.copy(w).divideScalar(wn), wn * dt)).normalize();
     this.vs = this.vel.y; this.V = V;
+  }
+  // ---------- ぶつかったとき ----------
+  // つばさの失われぐあい(0〜2)。曲がると少し、折れると大きい
+  wl(i) { const d = this.dmg.wing[i]; return d >= 1 ? 1 : d > 0.3 ? 0.3 : 0; }
+  hit(part, sev, X, Y, Z, d = {}) { this.hitT = this.t; this.hurt = 1; this.emit('hit', { part, sev, x: X, y: Y, z: Z, ...d }); }
+  // 脚:強く落とすと折れる
+  legHit(i, p, vx, vy, vz, pen, wat, X, Z) {
+    const was = this.lc?.[i] || -9; (this.lc ||= [])[i] = this.t; if (this.t - was < 0.12 && pen < 0.6) return false; const g = wat ? [0, 0] : this.T.slopeAt(X, Z, 5), vn = -(vy - vx * g[0] - vz * g[1]) / Math.hypot(1, g[0], g[1]), lim = p.k === 'float' ? 6.2 : p.k === 'skid' ? 6 : 4.8;
+    if (vn < lim && pen < 0.6) return false; if (this.airT < 0.5 && this.vel.length() < 5) return false; const D = this.dmg.gear; D[i] = 1; if (p.k === 'float') this.spec.gear.forEach((q, j) => { if (Math.sign(q.p[0]) === Math.sign(p.p[0])) D[j] = 1; });
+    this.vel.y *= 0.45; this.hit('gear', clamp(vn / 9), X, this.T.surface(X, Z), Z, { i }); return true;
+  }
+  wet(V) { // 陸の機体が、水におりてしまった
+    if (this.ditch) return; if (-this.vel.y > 5.5 || V > this.spec.vs * 2.1) { this.crash = 'water'; return; } this.ditch = 1; this.dmg.belly = Math.max(this.dmg.belly, 0.2); this.en.forEach((e) => { e.broken = 1; }); this.copilot = false; this.hit('water', clamp(V / 40), this.pos.x, 0, this.pos.z);
+  }
+  // 胴体・つばさ・尾翼。ばねと摩擦でささえ、いきおいに応じてこわれる
+  hullHit(dt, acc, V) {
+    const s = this.spec, D = this.dmg, T = this.T, q = this.q, w = this.w, m = s.m; let on = 0, tx = 0, ty = 0, tz = 0; const vt = Math.max(0, V); if (this.crash) return;
+    for (let i = 0; i < s.hull.length; i++) {
+      const p = s.hull[i], k = i === 0 ? 'nose' : i === 1 ? 'wl' : i === 2 ? 'wr' : p[1] > 0.8 ? 'top' : p[2] > 2.6 ? 'tail' : 'belly', wing = i === 1 || i === 2, cutW = wing && D.wing[i - 1] >= 1 ? 0.7 : 1;
+      const rw = _r.set(p[0] * cutW, p[1], p[2]).applyQuaternion(q), X = this.pos.x + rw.x, Y = this.pos.y + rw.y, Z = this.pos.z + rw.z; if (Y > this.pos.y - 0.2 && this.agl > 60) continue; const h = T.heightAt(X, Z), wat = h < 0, pen = (wat ? 0 : h) - Y - 0.06; if (pen <= 0) continue;
+      const g = wat ? [0, 0] : T.slopeAt(X, Z, 6), nl = 1 / Math.hypot(1, g[0], g[1]), nx = -g[0] * nl, ny = nl, nz = -g[1] * nl, ww = _a.copy(w).applyQuaternion(q), vx = this.vel.x + ww.y * rw.z - ww.z * rw.y, vy = this.vel.y + ww.z * rw.x - ww.x * rw.z, vz = this.vel.z + ww.x * rw.y - ww.y * rw.x, vn = -(vx * nx + vy * ny + vz * nz);
+      if (wat && !s.water) this.wet(V); if (this.crash) return; const fresh = this.t - (this.hc[i] ?? -9) > 0.15; this.hc[i] = this.t; on = 1;
+      if (fresh && this.impact(k, vn, V, wat, X, Y, Z)) return; if (V > 7 && !wat) { this.scrape = Math.min(1, V / 28); if (wing) { const a = D.wing[i - 1]; D.wing[i - 1] = Math.min(1.2, a + dt * V * 0.014); if ((a < 0.3 && D.wing[i - 1] >= 0.3) || (a < 1 && D.wing[i - 1] >= 1)) this.hit(k, 0.7, X, Y, Z); } else if (k === 'nose') D.nose = Math.min(1, D.nose + dt * V * 0.004); else if (k === 'belly') D.belly = Math.min(1, D.belly + dt * V * 0.006); }
+      const ks = m * G / (wat ? 0.5 : 0.16) / 2, cs = 2 * Math.sqrt(ks * m / 2) * 0.5, fn = clamp(ks * pen + cs * vn, 0, m * 45), tvx = vx + nx * vn, tvy = vy + ny * vn, tvz = vz + nz * vn, tv = Math.hypot(tvx, tvy, tvz), fr = -Math.min(fn * (wat ? 0.7 : wing ? 0.3 : 0.42), m * 4 * tv) / Math.max(tv, 0.01), Fx = nx * fn + tvx * fr, Fy = ny * fn + tvy * fr, Fz = nz * fn + tvz * fr;
+      acc.x += Fx / m; acc.y += Fy / m; acc.z += Fz / m; tx += rw.y * Fz - rw.z * Fy; ty += rw.z * Fx - rw.x * Fz; tz += rw.x * Fy - rw.y * Fx; if (pen > 1.2) this.pos.y += (pen - 1.2) * 0.2;
+    }
+    if (on) { const t = _a.set(tx, ty, tz).applyQuaternion(_q.copy(q).invert()), c = (v) => clamp(v, -60, 60); w.x += c(t.x / (m * s.rx * s.rx)) * dt; w.y += c(t.y / (m * s.ry * s.ry)) * dt; w.z += c(t.z / (m * s.rz * s.rz)) * dt; w.multiplyScalar(1 - dt * (V < 4 ? 3 : 1)); this.hurt = this.hurt || V > 7 ? 1 : 0; this.onG = true; this.copilot = false; } else this.scrape = Math.max(0, this.scrape - dt * 6);
+    if (on && V < 7) this.scrape = Math.max(0, this.scrape - dt * 3); this.hullOn = on;
+  }
+  // 当たったいきおい(面にむかう速さ vn)で、どこがこわれるかを決める。大破なら true
+  impact(k, vn, V, wat, X, Y, Z) {
+    const D = this.dmg, s = this.spec, wing = k === 'wl' || k === 'wr'; if (!wing && k !== 'top' && (vn > 9.5 || (vn > 6 && V > 65))) { this.crash = wat ? 'water' : 'ground'; return true; } if (vn < 0.8 && V < 6) return false; const wk = wat ? 0.6 : 1, sev = clamp(vn / 8 + V / 120);
+    if (wing) { const i = k === 'wl' ? 0 : 1; D.wing[i] = Math.min(1.2, D.wing[i] + (vn * 0.11 + V * 0.007) * wk); } else if (k === 'nose') D.nose = Math.min(1, D.nose + vn * 0.11 * wk + V * 0.005); else if (k === 'tail') D.tail = Math.min(1, D.tail + vn * 0.13 * wk); else D.belly = Math.min(1, D.belly + vn * 0.09 * wk + V * 0.002);
+    // プロペラが地面をたたく
+    if (!s.eng?.jet && this.en.length && ((k === 'nose' && this.en.length === 1) || (this.en.length > 1 && k === 'belly') || (this.en.length > 1 && wing && vn > 2))) this.en.forEach((e, i) => { if (this.en.length > 1 && wing && i !== (k === 'wl' ? 0 : 1)) return; if (e.rpm < 200) { D.prop[i] = Math.max(D.prop[i], vn > 2 ? 0.4 : 0); return; } if (D.prop[i] < 1) { D.prop[i] = 1; D.eng[i] = Math.max(D.eng[i], 0.35 + 0.5 * e.pf); if (e.pf < 0.5 || V < 25) e.broken = 1; this.emit('strike', { i }); } });
+    if (k === 'nose' && vn > 4) this.en.forEach((e, i) => { D.eng[i] = Math.min(1, D.eng[i] + vn * 0.07); }); if (s.eng?.jet && k === 'belly' && vn > 3) this.en.forEach((e, i) => { D.eng[i] = Math.min(1, D.eng[i] + vn * 0.08); });
+    this.hit(k, sev, X, Y, Z, { wat }); return false;
   }
   balloon(dt) {
     const s = this.spec, W = this.sw, dens = this.env.dens, Ta = 288 - this.pos.y * 0.0065; if (this.y0 === undefined) this.y0 = this.T.heightAt(this.pos.x, this.pos.z);

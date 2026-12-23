@@ -62,16 +62,19 @@
 
   <!-- 格納庫(メニュー) -->
   <div id="menu" class="hidden">
-    <header><h1>ひこうき日和</h1><p>スイッチひとつから、空のさんぽへ <small>ver 2026.12.23b</small></p></header>
+    <header><h1>ひこうき日和</h1><p>スイッチひとつから、空のさんぽへ <small>ver 2026.12.23c</small></p></header>
     <nav><button data-m="journal">旅の手帖</button><button data-m="help">操縦の手引き</button><button data-m="set">設定</button></nav>
     <div id="crafts" role="listbox" aria-label="機体"></div>
+    <div id="plate" aria-live="polite"></div>
     <div id="mid"><button class="arr" data-m="prev" aria-label="前の機体">◀</button><button class="arr" data-m="next" aria-label="次の機体">▶</button></div>
     <div id="paint"></div>
     <aside><h2>どこを飛ぶ?</h2><div id="courses"></div><h2>いつ飛ぶ?</h2><div id="times" class="seg"></div><h2>どこから始める?</h2><div id="modes" class="seg col"></div></aside>
-    <div class="mdlg"><div class="dt" id="mT"></div><div class="db"><svg class="wv"><use href="#wavy"/></svg><p id="mP"></p><div id="mS"></div></div><button id="go">出発する<small>Enter</small></button></div>
+    <div id="padHint"><b>✕</b>出発 <b>↑↓</b>機体 <b>L1 R1</b>土地 <b>△</b>時刻 <b>□</b>始め方 <b>右スティック</b>ながめる</div>
+    <div class="mdlg"><div class="dt" id="mT"></div><div class="db"><svg class="wv"><use href="#wavy"/></svg><p id="mP"></p><div id="mS"></div></div><button id="go"><span id="goT">出発する</span><small class="kbd">Enter</small><small class="pd">✕</small></button></div>
   </div>
 
   <div id="sheet" class="over hidden"><div class="paper"><button class="x" data-close aria-label="とじる">×</button><div id="sheetB"></div></div></div>
+  <div id="aim"></div>
   <div id="fade"></div>
   <div id="load"><div><svg viewBox="0 0 120 70"><path d="M10 44 L108 10 L84 60 L58 46 L48 62 L44 42 Z" fill="#f5edd3" stroke="#3a3f5c" stroke-width="3" stroke-linejoin="round"/><path d="M44 42 L108 10 L58 46" fill="none" stroke="#3a3f5c" stroke-width="2.5"/></svg><h1>ひこうき日和</h1><p id="loadT">空の準備をしています…</p></div></div>
   <script>window.addEventListener('error',function(e){var t=document.getElementById('loadT');if(t&&!window.__ok)t.textContent='うまく読みこめませんでした。通信を確かめて、もう一度ひらいてください。('+(e.message||'読みこみエラー')+')';},true);</script>

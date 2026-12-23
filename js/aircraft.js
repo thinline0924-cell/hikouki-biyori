@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { Kit, U } from './render.js';
 import { balloonEnv } from './scenery.js';
+import { cut, dent, piece, splinters, warp } from './wreck.js';
 import { UPR, blob, body, foil, hinge, hoop, limb, rail, shape, strut, tyre } from './shape.js';
 const PI = Math.PI;
 
@@ -21,32 +22,32 @@ export const CRAFTS = [
   { ...base, id: 'hibari', name: 'ひばり', kind: 'プロペラ機', col: ['#f3ead3', '#c8503c', '#3a3f5c'], len: '1950年代の4人のり高翼機', hard: 2,
     desc: 'はじめの一機。素直で、こわがりで、あたたかい。始動の手順もこれで覚えよう。',
     m: 1020, S: 16.4, span: 11, cd0: 0.031, k: 0.056, vs: 21, vref: 44, cruise: 48, a0: 0.045, sit: 1.42, eye: [0, 0.62, -0.35], trim0: 0.05, flapManual: true, climb: 4.2,
-    eng: { n: 1, kw: 142, stat: 3300, idle: 720, max: 2700, mill: 26, cap: 82, gravity: true, carb: true, cyl: 4, blades: 2, pipe: 118, body: 640 },
-    gear: [{ p: [-1.25, -1.4, 0.24], k: 'wheel', brake: 1 }, { p: [1.25, -1.4, 0.24], k: 'wheel', brake: 1 }, { p: [0, -1.4, -1.75], k: 'wheel', steer: 0.55 }], hull: [[0, -0.6, -3], [-5.4, 1, 0], [5.4, 1, 0], [0, 0.2, 5]] },
+    eng: { n: 1, kw: 142, stat: 3300, idle: 720, max: 2700, mill: 26, cap: 82, gravity: true, carb: true, cyl: 4, blades: 2, pipe: 118, body: 640, pipes: [[0.34, -0.74, -1.8]] },
+    gear: [{ p: [-1.25, -1.4, 0.24], k: 'wheel', brake: 1 }, { p: [1.25, -1.4, 0.24], k: 'wheel', brake: 1 }, { p: [0, -1.4, -1.75], k: 'wheel', steer: 0.55 }], hull: [[0, -0.6, -3], [-5.4, 1, 0], [5.4, 1, 0], [0, 0.2, 5], [0, -0.62, -1.4], [0, -0.62, 1.3], [0, 1.45, 0]], belly: -0.62 },
   { ...base, id: 'tonbo', name: 'とんぼ', kind: '複葉機', col: ['#e0a63a', '#a8432f', '#5a3a2a'], len: '1930年代の星型7気筒・布張り複葉機', hard: 4, defaults: { rad: 1 },
     desc: '屋根のない操縦席に、風と油のにおい。電気はなし。はずみ車を回して、火を入れる。',
     m: 920, S: 26, span: 9.2, cd0: 0.052, k: 0.075, vs: 17, vref: 36, cruise: 38, a0: 0.05, sit: 1.55, pitch0: 0.17, eye: [0, 0.78, 0.75], noElec: true, flapManual: true, climb: 4.5, Ai: 5.2, tq: 0.06, clf: 0, open: true,
-    eng: { n: 1, kw: 165, stat: 3400, idle: 560, max: 2100, mill: 26, cap: 95, gravity: true, carb: true, inertia: true, radial: true, cyl: 7, blades: 2, pipe: 82, body: 470 },
-    gear: [{ p: [-0.95, -1.62, -1.15], k: 'wheel', brake: 1 }, { p: [0.95, -1.62, -1.15], k: 'wheel', brake: 1 }, { p: [0, -0.62, 4.1], k: 'skid', steer: 0.6 }], hull: [[0, -0.8, -2.9], [-4.4, -0.55, -0.4], [4.4, -0.55, -0.4]] },
+    eng: { n: 1, kw: 165, stat: 3400, idle: 560, max: 2100, mill: 26, cap: 95, gravity: true, carb: true, inertia: true, radial: true, cyl: 7, blades: 2, pipe: 82, body: 470, pipes: [[-0.55, -0.61, 0.15], [0.55, -0.61, 0.15]] },
+    gear: [{ p: [-0.95, -1.62, -1.15], k: 'wheel', brake: 1 }, { p: [0.95, -1.62, -1.15], k: 'wheel', brake: 1 }, { p: [0, -0.62, 4.1], k: 'skid', steer: 0.6 }], hull: [[0, -0.8, -2.9], [-4.4, -0.55, -0.4], [4.4, -0.55, -0.4], [0, -0.57, -1.4], [0, -0.57, 1.3], [0, 1.6, 0], [0, -0.05, 4.4]], belly: -0.57 },
   { ...base, id: 'kamome', name: 'かもめ', kind: 'グライダー', col: ['#f6f3ea', '#d9694a', '#6fa6c2'], len: '木と布の、細長いつばさの滑空機', hard: 3,
     desc: 'エンジンはない。ウインチで空へ引かれ、あとは風だけ。上昇気流をさがして、くるくる回ろう。',
     m: 390, S: 15.2, span: 16, cd0: 0.0125, k: 0.0165, vs: 16, vref: 27, cruise: 25, a0: 0.055, sit: 0.72, eye: [0, 0.42, -1.05], glider: true, flapManual: true, climb: 2, cl0: 0.38, cla: 5.5, Ai: 3.1, Dp: 4.4, Ad: 0.5, Ru: 1.7, clf: 0, spL: 0.35, spD: 0.075, ry: 2.4, rz: 2.8,
-    gear: [{ p: [0, -0.72, -0.15], k: 'wheel', brake: 1 }, { p: [0, -0.66, -1.5], k: 'skid' }, { p: [0, -0.35, 3.8], k: 'skid', steer: 0.4 }, { p: [-1.6, -0.62, 0], k: 'skid' }, { p: [1.6, -0.62, 0], k: 'skid' }], hull: [[0, -0.5, -2.4], [-7.8, 0.5, 0], [7.8, 0.5, 0]] },
+    gear: [{ p: [0, -0.72, -0.15], k: 'wheel', brake: 1 }, { p: [0, -0.66, -1.5], k: 'skid' }, { p: [0, -0.35, 3.8], k: 'skid', steer: 0.4 }, { p: [-1.6, -0.62, 0], k: 'skid' }, { p: [1.6, -0.62, 0], k: 'skid' }], hull: [[0, -0.5, -2.4], [-7.8, 0.5, 0], [7.8, 0.5, 0], [0, -0.46, -1.4], [0, -0.46, 1.3], [0, 1.0, 0], [0, 0.0, 4.2]], belly: -0.46 },
   { ...base, id: 'umineko', name: 'うみねこ', kind: '水上飛行機', col: ['#f4d06a', '#2f6f8f', '#2b3a4a'], len: '星型9気筒の、頑丈なフロート機', hard: 4,
     desc: '湖でも海でも、水があれば飛行場。水かじ、プロペラピッチ、カウルの開き。仕事の多い働きもの。',
     m: 2150, S: 24.5, span: 14.6, cd0: 0.043, k: 0.055, vs: 23, vref: 46, cruise: 50, a0: 0.045, sit: 2.0, eye: [0, 0.72, -1.0], trim0: 0.05, climb: 4.5, Ai: 3.8, rx: 2.1, ry: 2.6, rz: 2.2, water: true, clf: 0.8,
-    eng: { n: 1, kw: 380, stat: 8600, idle: 580, max: 2300, mill: 22, cap: 170, cs: true, radial: true, carb: true, cyl: 9, blades: 3, pipe: 74, body: 430 },
-    gear: [{ p: [-1.45, -2.15, -2.5], k: 'float' }, { p: [1.45, -2.15, -2.5], k: 'float' }, { p: [-1.45, -2.05, 1.7], k: 'float', steer: 1 }, { p: [1.45, -2.05, 1.7], k: 'float', steer: 1 }], hull: [[0, -0.5, -4], [-7.2, 1.2, -0.6], [7.2, 1.2, -0.6], [0, 0.4, 5.6]] },
+    eng: { n: 1, kw: 380, stat: 8600, idle: 580, max: 2300, mill: 22, cap: 170, cs: true, radial: true, carb: true, cyl: 9, blades: 3, pipe: 74, body: 430, pipes: [[0.56, -0.8, -1.72]] },
+    gear: [{ p: [-1.45, -2.15, -2.5], k: 'float' }, { p: [1.45, -2.15, -2.5], k: 'float' }, { p: [-1.45, -2.05, 1.7], k: 'float', steer: 1 }, { p: [1.45, -2.05, 1.7], k: 'float', steer: 1 }], hull: [[0, -0.5, -4], [-7.2, 1.2, -0.6], [7.2, 1.2, -0.6], [0, 0.4, 5.6], [0, -0.7, -1.4], [0, -0.7, 1.3], [0, 1.55, 0]], belly: -0.7 },
   { ...base, id: 'hakucho', name: 'はくちょう', kind: '双発旅客機', col: ['#e9ebea', '#a83f35', '#2d3a55'], len: '銀色の胴体、星型エンジン2つの小型旅客機', hard: 5,
     desc: 'レバー六本、引きこみ脚、二つの心臓。左右の回転をそろえると、うなりが消えて静かに歌いだす。',
     m: 3950, S: 32.5, span: 16.4, cd0: 0.025, k: 0.047, vs: 30, vref: 64, cruise: 72, a0: 0.03, sit: 1.9, eye: [0, 0.62, -2.75], trim0: 0.05, retract: true, climb: 5, A: 11, E: 0.35, Ai: 2.7, Dp: 3.8, rx: 2.8, ry: 3.4, rz: 3.2, clf: 0.85, cdf: 0.07, engX: 2.6, pumpRun: true,
-    eng: { n: 2, kw: 335, stat: 6900, idle: 600, max: 2300, mill: 17, cap: 300, cs: true, radial: true, carb: true, cyl: 9, blades: 3, pipe: 78, body: 460 },
-    gear: [{ p: [-2.6, -1.95, 0.55], k: 'wheel', brake: 1 }, { p: [2.6, -1.95, 0.55], k: 'wheel', brake: 1 }, { p: [0, -1.95, -4], k: 'wheel', steer: 0.5 }], hull: [[0, -0.95, -4.5], [-8, 0.6, 0.6], [8, 0.6, 0.6], [0, -0.75, 1], [0, 0, 7]] },
+    eng: { n: 2, kw: 335, stat: 6900, idle: 600, max: 2300, mill: 17, cap: 300, cs: true, radial: true, carb: true, cyl: 9, blades: 3, pipe: 78, body: 460, pipes: [[-3.14, -0.61, -0.9], [3.14, -0.61, -0.9]] },
+    gear: [{ p: [-2.6, -1.95, 0.55], k: 'wheel', brake: 1 }, { p: [2.6, -1.95, 0.55], k: 'wheel', brake: 1 }, { p: [0, -1.95, -4], k: 'wheel', steer: 0.5 }], hull: [[0, -0.95, -4.5], [-8, 0.6, 0.6], [8, 0.6, 0.6], [0, -0.75, 1], [0, 0, 7], [0, -0.93, -1.4], [0, -0.93, 1.3], [0, 1.25, 0]], belly: -0.93 },
   { ...base, id: 'tsubame', name: 'つばめ', kind: 'ジェット機', col: ['#dfe5e6', '#e08a3c', '#2f4a63'], len: '初期の双発ジェット練習機', hard: 4,
     desc: '高く澄んだタービンの音。レバーへの返事はゆっくり、でも一度走りだすと、景色が川のように流れる。',
     m: 3300, S: 19.5, span: 10.8, cd0: 0.02, k: 0.062, cl0: 0.1, vs: 37, vref: 88, cruise: 118, a0: 0.02, sit: 1.45, eye: [0, 0.62, -2.05], trim0: 0.02, retract: true, climb: 11, A: 13, E: 0.28, dl: 0.08, Ai: 4.2, Dp: 3.2, Nb: 5, rx: 2.2, ry: 2.8, rz: 2.0, clf: 0.8, cdf: 0.08, spD: 0.09, canopy: true,
-    eng: { n: 2, jet: true, stat: 7600, idle: 52, max: 100, cap: 420 }, engX: 0.7,
-    gear: [{ p: [-1.7, -1.5, 0.75], k: 'wheel', brake: 1 }, { p: [1.7, -1.5, 0.75], k: 'wheel', brake: 1 }, { p: [0, -1.5, -3.2], k: 'wheel', steer: 0.5 }], hull: [[0, -0.6, -4.2], [-5.2, -0.2, 1], [5.2, -0.2, 1], [0, -0.55, 3]] },
+    eng: { n: 2, jet: true, stat: 7600, idle: 52, max: 100, cap: 420, pipes: [[-0.86, 0.02, 2.95], [0.86, 0.02, 2.95]] }, engX: 0.7,
+    gear: [{ p: [-1.7, -1.5, 0.75], k: 'wheel', brake: 1 }, { p: [1.7, -1.5, 0.75], k: 'wheel', brake: 1 }, { p: [0, -1.5, -3.2], k: 'wheel', steer: 0.5 }], hull: [[0, -0.6, -4.2], [-5.2, -0.2, 1], [5.2, -0.2, 1], [0, -0.55, 3], [0, -0.58, -1.4], [0, -0.58, 1.3], [0, 1.2, 0], [0, 0.3, 5]], belly: -0.58 },
   { ...base, id: 'tanpopo', name: 'たんぽぽ', kind: '熱気球', col: ['#e2a93c', '#f6ecd2', '#c8503c'], len: '籐かごと、二連バーナーの熱気球', hard: 3, defaults: { rad: 1 },
     desc: '行き先は、風まかせ。種火をつけ、栓をひらき、ゴウと一吹き。返事は、十秒おくれてやってくる。',
     m: 640, vol: 2300, vs: 1, vref: 10, cruise: 6, sit: 0.02, eye: [0, 1.62, 0.25], balloon: true, noElec: true, gear: [], hull: [] },
@@ -111,7 +112,7 @@ function finUnit(P, { x = 0, y, hz, h, c, c1 = c * 0.55, t = 0.12, cf = 0.42, ra
 const mk = () => { const P = { root: new THREE.Group(), hull: new Kit(), nose: new Kit(), wing: new Kit(), tail: new Kit(), gearK: new Kit(), props: [], ail: [], flap: [], rud: [], wingParts: [], legs: [], lights: [] }; return P; };
 const lamp = (P, c, x, y, z, kind) => { const g = new THREE.Group(), R = kind === 'ldg' ? 0.09 : 0.045, m = new THREE.Mesh(new THREE.SphereGeometry(R, 14, 10), new THREE.MeshBasicMaterial({ color: c })); if (kind === 'ldg') { m.scale.z = 0.35; const k = new Kit(); k.tor('hub', CHR, R, 0.014, [0, 0, 0], [0, 0, 0], 20, 6); g.add(k.build()); } else { if (kind === 'nav') m.scale.set(0.8, 0.8, 1.7); const k = new Kit(); k.cyl('steel', '#6a6d72', R * 0.9, R * 1.25, 0.03, [0, kind === 'bcn' ? -R * 0.8 : 0, 0], kind === 'bcn' ? [0, 0, 0] : [0, 0, PI / 2], 12); g.add(k.build()); } g.add(m); g.position.set(x, y, z); P.root.add(g); P.lights.push({ m, base: new THREE.Color(c), kind }); };
 function finish(P) {
-  P.hullG = P.hull.build(); P.noseG = P.nose.build(); P.root.add(P.hullG, P.noseG, P.wing.build(), P.tail.build(), P.gearG = P.gearK.build()); return P;
+  P.hullG = P.hull.build(); P.noseG = P.nose.build(); P.root.add(P.hullG, P.noseG, P.wingG = P.wing.build(), P.tailG = P.tail.build(), P.gearG = P.gearK.build()); return P;
 }
 // スパッツ(車輪のおおい)
 const pant = (k, c, [x, y, z], q = 1) => body(() => [k, 'skin', c], [[-0.46, -0.05, 0.03, 0.05], [-0.4, -0.1, 0.12, 0.17], [-0.24, -0.12, 0.25, 0.27, 2.5], [0, -0.12, 0.31, 0.3, 2.6], [0.25, -0.09, 0.25, 0.26, 2.4], [0.55, 0, 0.14, 0.15], [0.8, 0.055, 0.085, 0.03]].map((s) => s.map((v, i) => (i < 4 ? v * q : v))), { n: 24, step: 0.07, p: [x, y, z] });
@@ -218,9 +219,24 @@ const MODELS = {
     P.flame = [-1, 1].map((s) => { const m = new THREE.Mesh(new THREE.ConeGeometry(0.17, 2.4, 14, 5, true), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { ...U, uB: { value: 0 } }, vertexShader: 'varying vec3 vP; uniform float uTime,uB; void main(){ vP=position; vec3 p=position; float h=(p.y+1.2)/2.4; p.x+=sin(uTime*31.+h*9.)*.05*h; p.z+=cos(uTime*27.+h*7.)*.05*h; p.y=(h*(.25+.75*uB))*2.4; gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.); }', fragmentShader: 'varying vec3 vP; uniform float uB; void main(){ float h=(vP.y+1.2)/2.4; vec3 c=mix(vec3(.25,.5,2.2),vec3(3.6,1.5,.35),smoothstep(.05,.4,h)); gl_FragColor=vec4(c,uB*(1.-h)*.6); }' })); m.position.set(s * 0.2, 2.78, 0); P.root.add(m); return m; }); P.glow = new THREE.PointLight(0xffa04a, 0, 26, 1.4); P.glow.position.set(0, 7, 0); P.root.add(P.glow); return finish(P);
   },
 };
+const warp0 = (tg, R, a) => { for (const g of tg) warp(g, R, (v) => { const e = Math.max(0, Math.abs(v.x) - 0.25); v.y -= e * e * 0.12 * a * (v.x > 0 ? 1.4 : 0.5); v.y += Math.sin(v.z * 9 + v.x * 6) * 0.02 * a * Math.min(1, e * 2); }); };
 export class Craft {
-  constructor(spec, livery) { this.spec = spec; const l = LIVERY.find((q) => q.id === livery); this.col = l?.c ? (spec.balloon ? [l.c[0], l.c[1], l.c[2]] : l.c) : spec.col; this.P = MODELS[spec.id](this.col); this.root = this.P.root; this.t = 0; }
-  setInside(v) { this.P.hullG.visible = !v; if (this.spec.id === 'hakucho') this.P.noseG.visible = !v; }
+  constructor(spec, livery) { this.spec = spec; const l = LIVERY.find((q) => q.id === livery); this.col = l?.c ? (spec.balloon ? [l.c[0], l.c[1], l.c[2]] : l.c) : spec.col; this.root = new THREE.Group(); this.t = 0; this.repair(); }
+  repair() { // まっさらな機体にもどす
+    if (this.P) { this.root.remove(this.P.root); this.P.root.traverse((m) => m.geometry?.dispose()); } this.P = MODELS[this.spec.id](this.col); this.root.add(this.P.root); this.dn = { w: [0, 0], p: this.P.props.map(() => 0), g: (this.spec.gear || []).map(() => 0), nose: 0, belly: 0, tail: 0 }; this.setInside(!!this.inside); }
+  // こわれぐあい(sim.js の dmg)を、模型にうつす。もげた部品を返す(位置は機体から見た向き)
+  hurt(D) {
+    const P = this.P, sp = this.spec, n = this.dn, out = [], B = sp.span / 2, R = P.root, wg = [P.wingG, ...P.wingParts, ...(P.sp || [])];
+    D.wing.forEach((d, i) => { const s = i ? 1 : -1; if (d > 0.3 && n.w[i] < 1) { n.w[i] = 1; const x0 = B * 0.45; for (const g of wg) warp(g, R, (v) => { const e = s * v.x - x0; if (e > 0) { v.y += e * e * 0.62 / B; v.z += e * 0.05 + Math.sin(v.z * 7 + e * 5) * 0.03 * Math.min(1, e); } }); }
+      if (d >= 1 && n.w[i] < 2) { n.w[i] = 2; const X = B * (sp.id === 'hakucho' ? 0.74 : 0.7), off = []; for (const g of wg) off.push(...cut(g, R, (x, y, z) => s * x - X - Math.sin(z * 8 + i) * 0.13 - Math.sin(z * 21) * 0.08)); for (const l of P.lights) { const g = l.m.parent; if (s * g.position.x > X) { g.visible = false; } } const q = piece(off); if (q) { out.push({ o: q, k: 'wing' }); R.add(splinters(off, s, sp.id === 'tonbo' || sp.id === 'kamome')); } } });
+    P.props.forEach((p, i) => { const d = D.prop[i] || 0, wood = sp.id === 'tonbo'; if (d > 0.2 && n.p[i] < 1) { n.p[i] = 1; const L = p.d.scale.x; if (wood) { const q = piece(cut(p.bl, p.bl, (x, y, z) => Math.hypot(x, y) - L * (y > 0 ? 0.5 : 0.66) - Math.sin(x * 40) * 0.05)); if (q) { q.position.applyMatrix4(p.root.matrix); out.push({ o: q, k: 'prop' }); } } else warp(p.bl, p.bl, (v) => { const e = Math.max(0, Math.hypot(v.x, v.y) / L - 0.42); v.z += e * e * L * (v.y > 0 ? 2.1 : 1.5); v.x *= 1 - e * 0.25; v.y *= 1 - e * 0.35; }); p.d.scale.multiplyScalar(wood ? 0.64 : 0.86); } });
+    D.gear.forEach((d, i) => { if (d < 1 || n.g[i] === 2) return; n.g[i] = 2; const p = sp.gear[i].p; if (P.legs[i]) { const g = P.legs[i].g, q = piece(cut(g, R, () => 1)); if (q) out.push({ o: q, k: 'gear' }); return; } const f = Math.abs(p[0]) > 0.3 ? (x) => Math.sign(p[0]) * x - Math.abs(p[0]) * 0.55 : (x, y, z) => Math.min(0.32 - Math.abs(x), (p[2] > 0 ? 1 : -1) * z - Math.abs(p[2]) * 0.8, p[1] * 0.45 - y); const off = cut(P.gearG, R, f); if (P.wr && Math.abs(p[0]) > 0.3) off.push(...cut(P.wr[p[0] > 0 ? 1 : 0], R, () => 1)); const q = piece(off); if (q) out.push({ o: q, k: 'gear' }); });
+    const H = sp.hull, st = (v) => (v > 0.9 ? 3 : v > 0.45 ? 2 : v > 0.1 ? 1 : 0); let a = st(D.nose); if (a > n.nose && H[0]) { dent([P.noseG, P.hullG], R, H[0], 0.9 + a * 0.35, (a - n.nose) * 0.17); n.nose = a; }
+    a = st(D.belly); if (a > n.belly && H[0]) { const y = sp.belly; for (const z of [-1.7, 0, 1.6]) dent([P.hullG, P.noseG], R, [0, y, z], 1.3, (a - n.belly) * 0.07); n.belly = a; }
+    a = st(D.tail); if (a > n.tail && P.tailG) { const x0 = 0.25, tg = [P.tailG, P.elev, ...P.rud].filter(Boolean); warp0(tg, R, a - n.tail); if (a > 2) { const q = piece(tg.flatMap((g) => cut(g, R, (x, y, z) => x - 0.75 - Math.sin(z * 14) * 0.08 - (y > 2 ? 9 : 0)))); if (q) out.push({ o: q, k: 'tail' }); } n.tail = a; }
+    return out;
+  }
+  setInside(v) { this.inside = v; this.P.hullG.visible = !v; if (this.spec.id === 'hakucho') this.P.noseG.visible = !v; }
   update(S, dt) {
     const P = this.P, s = S.st; this.t += dt; const sp = this.spec;
     P.ail.forEach((g, i) => { g.rotation.x = (i ? 1 : -1) * s.ai * -0.38; }); if (P.elev) P.elev.rotation.x = s.el * -0.4 - S.sw.trim * 0.05; for (const g of P.rud) g.rotation.x = s.ru * 0.42; P.flap.forEach((g) => { g.rotation.x = S.flap * 0.68; });
