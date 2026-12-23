@@ -230,9 +230,9 @@ export class Renderer {
         vec3 c=texture2D(t,vUv).rgb;
         vec3 bl=texture2D(b1,vUv).rgb*.34+texture2D(b2,vUv).rgb*.36+texture2D(b3,vUv).rgb*vec3(.5,.42,.36);
         c+=bl*.42;
-        if(sun.z>.01){ vec2 dl=(sun.xy-vUv)/20.; vec2 p=vUv; vec3 g=vec3(0.); float w=1.;
+        if(sun.z>.01){ vec2 dl=(sun.xy-vUv)/12.; vec2 p=vUv; vec3 g=vec3(0.); float w=1.;
           float j=texture2D(noise,gl_FragCoord.xy/256.).g; p+=dl*j;
-          for(int i=0;i<20;i++){ g+=texture2D(b1,p).rgb*w; w*=.93; p+=dl; } c+=g*.022*sun.z; }
+          for(int i=0;i<12;i++){ g+=texture2D(b1,p).rgb*w; w*=.885; p+=dl; } c+=g*.0355*sun.z; }
         c*=expo; c=tm(c); c=pow(c,vec3(1./2.2));
         // 古い写真のような色:影はほんのり紺、明るい所はクリーム色
         float l=dot(c,vec3(.3,.59,.11));
@@ -245,18 +245,22 @@ export class Renderer {
         c+=g*.034*(1.-l*.6)+pap*.018;
         c=mix(c,vec3(.965,.955,.93),white);
         gl_FragColor=vec4(c,1.); }`);
-    this.setQuality(1);
+    this.sc = 1; this.setQuality(1);
   }
   setQuality(q) { this.q = q; this.resize(); }
   resize() {
     const w = innerWidth, h = innerHeight, q = this.q, pr = Math.min(devicePixelRatio || 1, [0.8, 1.25, 2][q]);
     this.r.setPixelRatio(pr); this.r.setSize(w, h);
     const W = Math.max(2, Math.floor(w * pr)), H = Math.max(2, Math.floor(h * pr));
-    for (const k of ['rt', 'a1', 'b1', 'a2', 'b2', 'a3', 'b3']) this[k]?.dispose();
+    for (const k of ['a1', 'b1', 'a2', 'b2', 'a3', 'b3']) this[k]?.dispose();
     const mk = (d, o) => new THREE.WebGLRenderTarget(Math.max(2, W / d | 0), Math.max(2, H / d | 0), { type: THREE.HalfFloatType, depthBuffer: false, ...o });
-    this.rt = mk(1, { depthBuffer: true, samples: [0, 4, 4][q] });
+    this.scale(this.sc);
     [this.a1, this.b1] = [mk(4), mk(4)]; [this.a2, this.b2] = [mk(10), mk(10)]; [this.a3, this.b3] = [mk(26), mk(26)];
     this.mOut.uniforms.asp.value = w / h; this.mOut.uniforms.res.value.set(W, H);
+  }
+  // 風景をえがく細かさだけを変える(画面そのものの大きさは変えないので、ちらつかない)
+  scale(s) {
+    this.sc = s; this.rt?.dispose(); const c = this.r.domElement; this.rt = new THREE.WebGLRenderTarget(Math.max(2, c.width * s | 0), Math.max(2, c.height * s | 0), { type: THREE.HalfFloatType, depthBuffer: true, samples: [0, 2, 4][this.q] });
   }
   pass(m, target) { this.quad.material = m; this.r.setRenderTarget(target); this.r.render(this.qs, this.cam2); }
   // layers:[{scene,camera}] を順に重ねて描く(2枚目は操縦席。奥行きを消してから描く)

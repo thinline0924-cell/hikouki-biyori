@@ -77,8 +77,8 @@ export function settings(app, back) {
   row('手順のこまかさ', '「ふつう」は見せ場だけ自分の手で。「本格」はすべてのスイッチを順番どおりに', ['おまかせ', 'ふつう', '本格'], 'steps', () => { if (app.mode === 'fly') app.setPhase(app.phase); });
   row('↓キー・Sキーは', '本物の飛行機は、手前に引くと機首が上がります', ['機首を下げる', '引く(機首を上げる)'], 'realPitch');
   row('かじの効き', 'キーを押したときの動きの大きさ', ['おだやか', 'ふつう', 'するどい'], 'sens');
-  row('画面のきれいさ', 'カクカクするときは「軽い」へ', ['軽い', 'ふつう', 'きれい'], 'quality', (v) => { app.auto = false; app.R.setQuality(v); app.resize(); });
-  row('エンジンの煙', '排気管から出る煙の濃さ', ['うすい', 'ふつう', 'もくもく'], 'smoke');
+  row('画面のきれいさ', 'カクカクするときは「軽い」へ', ['軽い', 'ふつう', 'きれい'], 'quality', (v) => { app.auto = false; app.R.sc = 1; app.tstop = app.ms0 = 0; app.tmax = undefined; app.R.setQuality(v); if (app.SC) app.SC.opt.quality = v; app.resize(); });
+  row('エンジンの煙', '排気管から出る煙の濃さ', ['ひかえめ', 'ふつう', 'もくもく'], 'smoke');
   row('音', '', ['消す', '出す'], 'sound', (v) => app.audio.setOn(!!v));
   const d = el('div', 'row', '<div>記録を消す<small>手帖・写真・記録をすべて消して、はじめから</small></div>'), b = el('button', '', '消す'); b.style.cssText = 'background:#e9dfbf;border-radius:10px;padding:6px 16px'; b.onclick = () => { if (b.dataset.s) { localStorage.clear(); save.photos = []; location.reload(); } else { b.dataset.s = 1; b.textContent = 'ほんとうに消す'; } }; d.append(b); box.append(d); sheet(box, { close: back });
 }

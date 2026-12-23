@@ -26,7 +26,7 @@ class App {
   constructor() {
     this.R = new Renderer($('#view')); this.audio = new Audio(); this.scene = new THREE.Scene(); this.sky = new Sky(this.scene, this.R.r); this.hangar = new Hangar(this.R); this.fx = new Fx(this.scene, 1700); this.shake = 0;
     this.cam = new THREE.PerspectiveCamera(62, 1, 1.2, 42000); this.cam2 = new THREE.PerspectiveCamera(62, 1, 0.03, 60);
-    this.mode = 'load'; this.paused = false; this.auto = true; this.fps = 40; this.t = 0; this.ctl = new Controls(this); this.R.setQuality(save.set.quality); this.audio.on = !!save.set.sound; dialog.onChar = () => this.audio.click('tick');
+    this.mode = 'load'; this.paused = false; this.auto = true; this.t = 0; this.ctl = new Controls(this); this.R.setQuality(save.set.quality); this.audio.on = !!save.set.sound; dialog.onChar = () => this.audio.click('tick');
     addEventListener('resize', () => this.resize()); this.resize();
     document.addEventListener('visibilitychange', () => { if (document.hidden) { if (this.mode === 'fly' && !this.paused) this.pause(); this.audio.ac?.suspend(); } else this.audio.ac?.resume(); });
     $('#hud').addEventListener('click', (e) => { const a = e.target.closest('[data-act]')?.dataset.act; if (a) this.act(a); });
@@ -257,12 +257,24 @@ class App {
     const v = this.lastDist === undefined || dt < 0.002 ? 0 : clamp((d - this.lastDist) / dt, -150, 150); this.lastDist = d; this.dop = damp(this.dop || 1, this.view === 2 ? 340 / (340 + v) : 1, 8, dt); this.audio.fly = this.view === 0; this.audio.frame(S, dt, { inside: this.view === 0, dist: d, dop: this.dop, wet, radio: this.cockpit.radioOn(), paused: false });
   }
   loop(now) {
-    requestAnimationFrame((t) => this.loop(t)); const real = (now - (this.lastT || now)) / 1000; this.lastT = now; const dt = clamp(real, 0.001, 0.2); if (this.hold) return; this.t += dt; dialog.update(dt); this.ctl.poll(dt);
-    if (this.mode === 'menu') { const b = this.menuBox(); this.hangar.update(Math.min(dt, 0.05), innerWidth, innerHeight, b); this.R.frame([{ scene: this.hangar.scene, camera: this.hangar.cam }], { expo: this.hangar.sky.t.expo, noRays: true }); this.audio.hg = this.hangar.vol; this.audio.he = this.hangar.vol ? this.hangar.S.en : null; this.audio.menu(); }
+    requestAnimationFrame((t) => this.loop(t)); const real = (now - (this.lastT || now)) / 1000; this.lastT = now; const dt = this.even(real); if (this.hold) return; this.t += dt; dialog.update(dt); this.ctl.poll(dt);
+    if (this.mode === 'menu') { const b = this.menuBox(); this.hangar.update(Math.min(dt, 0.05), innerWidth, innerHeight, b); this.R.frame([{ scene: this.hangar.scene, camera: this.hangar.cam }], { expo: this.hangar.sky.t.expo, noRays: true }); this.audio.hg = this.hangar.vol; this.audio.he = this.hangar.vol ? this.hangar.S.en : null; this.audio.menu(); this.tune(real); }
     else if (this.mode === 'fly' && this.S) { if (!this.paused) { this.step(dt); this.draw(); this.pz = 0; } else if (!this.pz) { this.pz = 1; this.audio.ready && this.audio.frame(this.S, dt, { inside: true, dist: 1, dop: 1, wet: this.wet, radio: false, paused: true }); } this.tune(real); }
   }
-  tune(real) { // 重いときは、画質をひとつ下げる
-    if (!this.auto || this.paused || document.hidden || real > 0.5) return; this.fps = lerp(this.fps, 1 / Math.max(0.004, real), 0.02); this.slow = this.fps < 23 ? (this.slow || 0) + real : 0; if (this.slow > 5 && this.R.q > 0) { this.slow = 0; this.fps = 40; this.R.setQuality(this.R.q - 1); this.resize(); toast('なめらかに動くように、画質を少し下げました'); }
+  // コマの間隔はブラウザの都合で細かくゆれる。そのまま使うと、機体が前後にふるえて見えるので、ならしてから使う(遅れは少しずつとりもどす)
+  even(real) {
+    const q = clamp(real, 0.001, 0.2), m = this.dtm; if (!m || q > m * 2.5 || q < m * 0.3) { this.dtm = q; this.dte = 0; return q; }
+    this.dtm = lerp(m, q, 0.08); this.dte = (this.dte || 0) + q - this.dtm; const k = clamp(this.dte * 0.08, -0.15 * this.dtm, 0.15 * this.dtm); this.dte -= k; return this.dtm + k;
+  }
+  // なめらかさの自動調整:遅れたら、風景の細かさ(R.sc)を少しずつ下げる。余裕がつづいたら、もどす
+  tune(real) {
+    if (this.paused || document.hidden || real > 0.25) { this.tn = this.ts = 0; return; } const R = this.R; if ((this.tw = (this.tw ?? 1.5) - real) > 0) return; this.tn = (this.tn || 0) + 1; this.ts = (this.ts || 0) + real; if (this.ts < 1.5) return;
+    const ms = this.ts / this.tn * 1000, set = (s) => { R.scale(s); setPointScale(R.rt.height); this.tw = 0.4; }, lo = this.auto ? 0.6 : 0.7; this.tn = this.ts = 0; this.ms = ms;
+    if (ms > 19.5) { // 1秒に約51コマより遅い
+      this.good = 0; if (this.tstop) return; this.ms0 ||= ms; if (this.tup) { this.tmax = R.sc - 0.05; this.tup = 0; }
+      if (R.sc > lo + 0.01) { set(Math.max(lo, R.sc - (ms > 28 ? 0.2 : 0.1))); return; }
+      const helped = ms < this.ms0 * 0.93; if (this.auto && R.q > 0 && this.mode === 'fly') { this.ms0 = ms; R.q -= 1; R.resize(); set(0.8); this.SC.opt.quality = R.q; toast('なめらかに動くように、画質を少し下げました'); } else { this.tstop = 1; if (!helped) set(0.85); } // 下げても速くならないなら、ぼやけるだけなのでもどす
+    } else { this.ms0 = 0; this.tup = 0; if (++this.good > 7 && R.sc < (this.tmax ?? 1) - 0.01) { this.good = 0; this.tup = 1; set(Math.min(this.tmax ?? 1, R.sc + 0.1)); } }
   }
 }
 
