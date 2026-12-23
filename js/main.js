@@ -159,7 +159,7 @@ class App {
   }
   spots() {
     const S = this.S; for (const s of this.SC.spots) { if (this.seenSpot[s.id]) continue; const d = Math.hypot(s.x - S.pos.x, s.z - S.pos.z); if (d > s.r || Math.abs(S.pos.y - s.y) > s.r * 1.6 + 120) continue; this.seenSpot[s.id] = 1; const k = this.course.id + ':' + s.id; if (save.spots[k]) { toast(`${s.name}の上を通りました`); continue; }
-      const n = new Date(); save.spots[k] = { d: `${n.getMonth() + 1}/${n.getDate()}`, p: 0 }; this.log.spots.push(s.name); persist(); this.audio.stamp(); big(s.name); dialog.say(`見どころ「${s.name}」`, s.text, { life: 14 }); this.chips(); }
+      const n = new Date(); save.spots[k] = { d: `${n.getMonth() + 1}/${n.getDate()}`, p: 0 }; this.log.spots.push(s.name); persist(); this.audio.stamp(); big(s.name, 1); dialog.say(`見どころ「${s.name}」`, s.text, { life: 14 }); this.chips(); }
   }
   chips() { const c = this.course; $('#cSpot b').textContent = `${c.spots.filter((s) => save.spots[c.id + ':' + s.id]).length}/6`; $('#cBell b').textContent = `${this.SC.bells.filter((b) => b.got).length}/${this.SC.bells.length}`; $('#cBell em').textContent = this.chain > 1 ? `${this.chain}つづき` : ''; }
   crash(kind) {

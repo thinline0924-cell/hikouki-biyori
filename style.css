@@ -14,7 +14,7 @@ kbd { font:15px/1.2 var(--latin); background:var(--blue); border-radius:8px; pad
 .keys { position:absolute; left:20px; top:30px; display:grid; grid-template-columns:repeat(3,62px); gap:32px 14px; }
 .key { position:relative; width:62px; height:62px; padding:8px; border-radius:50%; background:var(--cream); box-shadow:0 4px 0 var(--sh), inset 0 -4px 0 rgba(0,0,0,.05); transition:transform .14s; }
 .key:active { transform:translateY(3px); } .key svg { width:100%; height:100%; display:block; stroke:var(--ink); stroke-width:3; stroke-linejoin:round; stroke-linecap:round; fill:none; }
-.key .cap { position:absolute; top:-19px; left:50%; transform:translateX(-50%); font:27px/1 var(--latin); text-shadow:2px 0 #fff,-2px 0 #fff,0 2px #fff,0 -2px #fff,1.5px 1.5px #fff,-1.5px -1.5px #fff,1.5px -1.5px #fff,-1.5px 1.5px #fff; }
+.key .cap { position:absolute; top:-15px; right:-10px; min-width:30px; height:30px; display:grid; place-items:center; background:var(--cream); border-radius:52% 48% 50% 50%; font:24px/1 var(--latin); }
 .key .lbl { position:absolute; bottom:-19px; left:50%; transform:translateX(-50%); white-space:nowrap; font-size:13px; color:#fff9e6; text-shadow:0 1px 3px rgba(0,0,0,.75),0 0 2px rgba(0,0,0,.6); }
 .pillkey { background:var(--blue); border-radius:30px 30px 27px 27px; } .pillkey .pill { position:absolute; top:-14px; left:50%; transform:translateX(-50%); background:var(--blue); border-radius:11px; padding:0 13px; font:21px/1.15 var(--latin); }
 .key.on, .key.on .pill { background:var(--amber); }
@@ -73,3 +73,7 @@ kbd { font:15px/1.2 var(--latin); background:var(--blue); border-radius:8px; pad
 .row .seg { flex:none; } .row .seg button { white-space:nowrap; } #menu header h1, #menu header p { text-shadow:0 1px 6px rgba(60,40,20,.65), 0 0 2px rgba(60,40,20,.6); }
 @media (max-width:620px) { .row { flex-wrap:wrap; } }
 @media (max-height:500px) { .istouch #clip { width:200px; font-size:12px; padding:7px 10px; right:78px; max-height:150px; overflow:hidden; } .istouch #clip li small { display:none; } .istouch #clip li.ok { display:none; } .istouch #clip li { padding-top:2px; padding-bottom:2px; line-height:1.3; } .istouch #dialog { left:47%; width:50vw; } .istouch .toast { font-size:13px; } }
+.sway { position:absolute; top:8%; height:88%; width:26px; fill:none; stroke:var(--cream); stroke-width:4; stroke-linecap:round; animation:sway 2.6s ease-in-out infinite alternate; } .sway path { vector-effect:non-scaling-stroke; } .sway.l { left:-26px; } .sway.r { right:-26px; animation-delay:-1.3s; } @keyframes sway { from { transform:translateX(-3px) scaleY(.96); } to { transform:translateX(4px) scaleY(1.03); } } .sway.r { scale:-1 1; }
+.space { background:var(--cream); }
+#chainBig.plate { top:46%; background:var(--cream); color:var(--ink); text-shadow:none; font:600 27px/1.3 var(--hand); border-radius:34px 30px 36px 31px; padding:12px 0; width:min(420px,70vw); text-align:center; box-shadow:0 5px 0 var(--sh); }
+@media (max-width:620px) { .sway { display:none; } } @media (prefers-reduced-motion:reduce) { .sway { animation:none; } }
