@@ -10,16 +10,17 @@ export class Fx {
     this.n = n; this.i = 0; this.t = 0; this.scene = scene; this.bits = []; this.d = new Float32Array(n * W); const g = new THREE.BufferGeometry(), b = this.b = new THREE.InterleavedBuffer(this.d, W); b.setUsage(THREE.DynamicDrawUsage);
     [['position', 3, 0], ['aV', 3, 3], ['aT', 4, 6], ['aC', 4, 10], ['aK', 4, 14]].forEach(([k, s, o]) => g.setAttribute(k, new THREE.InterleavedBufferAttribute(b, s, o)));
     this.m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { ...U, uH: ptH, uT: { value: 0 }, uWd: { value: new V3() } },
-      vertexShader: `attribute vec3 aV; attribute vec4 aT,aC,aK; uniform float uT,uH; uniform vec3 uWd; varying vec4 vC; varying vec3 vFv; varying float vK,vR,vA;
-        void main(){ float t=uT-aT.x,k=t/max(aT.y,.001); if(k<0.||k>=1.||aT.y<=0.){ gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=0.; vC=vec4(0.); vFv=vec3(0.); vK=vR=vA=0.; return; }
+      vertexShader: `attribute vec3 aV; attribute vec4 aT,aC,aK; uniform float uT,uH; uniform vec3 uWd; varying vec4 vC; varying vec3 vL,vH; varying float vK,vR,vA; ${ATMO}
+        void main(){ float t=uT-aT.x,k=t/max(aT.y,.001); if(k<0.||k>=1.||aT.y<=0.){ gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=0.; vC=vec4(0.); vL=vH=vec3(0.); vK=vR=vA=0.; return; }
           float e=(1.-exp(-aK.y*t))/aK.y,r=aK.w*6.283; vec3 q=position+aV*e+uWd*(t-e)*step(aK.x,.5)+vec3(0.,aK.z*t*t*.5,0.);
           if(aK.x<.5) q+=vec3(sin(r+t*1.1),.6*sin(r*3.+t*.9),cos(r*2.+t*1.3))*aT.w*.13*k;
-          vec4 v=modelViewMatrix*vec4(q,1.); vFv=v.xyz; gl_Position=projectionMatrix*v; float s=mix(aT.z,aT.w,pow(k,.55)); gl_PointSize=min(s*uH*projectionMatrix[1][1]*.5/max(.3,-v.z),440.);
-          vA=smoothstep(0.,.04,t)*pow(1.-k,1.3); if(aK.x<.5) vA*=smoothstep(aT.w*.35+.5,aT.w*1.3+2.5,-v.z); vC=aC; vK=aK.x; vR=aK.w*37.; }`,
-      fragmentShader: `varying vec4 vC; varying vec3 vFv; varying float vK,vR,vA; ${ATMO}
-        void main(){ vec2 p=gl_PointCoord-.5; float d=length(p)*2.,n=texture2D(uNoise,p*.33+vR).r; vec3 c; float a;
+          vec4 v=modelViewMatrix*vec4(q,1.); gl_Position=projectionMatrix*v; float s=mix(aT.z,aT.w,pow(k,.55)); gl_PointSize=min(s*uH*projectionMatrix[1][1]*.5/max(.3,-v.z),260.);
+          vA=smoothstep(0.,.04,t)*pow(1.-k,1.3); if(aK.x<.5) vA*=smoothstep(aT.w*.35+.5,aT.w*1.3+2.5,-v.z); vC=aC; vK=aK.x; vR=aK.w*37.;
+          vec3 fs=atmo(vec3(0.),v.xyz),fm=atmo(vec3(1.),v.xyz)-fs; vL=aC.rgb*(uHor*.42+uZen*.34)*fm+fs; vH=aC.rgb*uSunC*clamp(uSun.y*1.5+.3,0.,1.)*.46*fm; }`, // 光と霧は粒ごとに1回だけ計算する(画素ごとだと重い)
+      fragmentShader: `varying vec4 vC; varying vec3 vL,vH; varying float vK,vR,vA; uniform sampler2D uNoise;
+        void main(){ vec2 p=gl_PointCoord-.5; float d=length(p)*2.; if(d>1.4) discard; float n=texture2D(uNoise,p*.33+vR).r; vec3 c; float a;
           if(vK>.5){ a=vA*vC.a*smoothstep(1.,vK>1.5?.1:.4,d+(n-.5)*(vK>1.5?.9:.0)); c=vC.rgb*(vK>1.5?2.6:5.); }
-          else { a=vA*vC.a*smoothstep(1.,.2,d+(n-.5)*1.1); c=vC.rgb*(uHor*.42+uZen*.34+uSunC*clamp(uSun.y*1.5+.3,0.,1.)*.46*(1.05-p.y*.9+(n-.5)*.5)); c=atmo(c,vFv); }
+          else { a=vA*vC.a*smoothstep(1.,.2,d+(n-.5)*1.1); c=vL+vH*(1.05-p.y*.9+(n-.5)*.5); }
           if(a<.004) discard; gl_FragColor=vec4(c,a); }` });
     this.pt = new THREE.Points(g, this.m); this.pt.frustumCulled = false; this.pt.renderOrder = 7; scene.add(this.pt);
   }
@@ -58,12 +59,12 @@ const e0 = new V3(), e1 = new V3(), e2 = new V3();
 export function exhaust(fx, S, dt, lvl = 1, vel = S.vel) {
   const E = S.spec.eng; if (!E) return; const jet = E.jet, V = vel.length(), back = e1.set(0, 0, 1).applyQuaternion(S.q);
   E.pipes.forEach((p, j) => {
-    const e = S.en[E.n > 1 ? j : 0], hurt = S.dmg?.eng[E.n > 1 ? j : 0] || 0, np = E.n > 1 ? 1 : E.pipes.length, K = [0.55, 1, 1.7][lvl]; let r = 0, c = '#eee9de', a = 0, s = 1, life = 4.2;
-    if (e.run) { const cold = Math.max(0, 1 - e.oilT / 55); if (jet) { r = 10 + V / 2; a = (0.07 + e.pf * 0.13) * K; c = '#8f8a86'; life = 2.4; s = 1.1; } else { r = Math.max(12 + 16 * e.pf, V / 0.75) / Math.sqrt(np); a = (0.24 + 0.24 * e.pf + cold * 0.14 + (E.radial ? 0.06 : 0)) * K; s = (0.8 + e.pf * 0.5 + (E.radial ? 0.25 : 0)) * (0.8 + K * 0.2); life = (3.2 + e.pf * 2) * (0.7 + K * 0.3); } }
-    if (hurt > 0.3 && (e.run || S.t - (S.hitT ?? -99) < 40)) { r = Math.max(r, 16 + V / 0.8); a = 0.45 + 0.4 * hurt; c = hurt > 0.7 ? '#2b2826' : '#5d5752'; s = 1.5; life = 5.5; }
+    const e = S.en[E.n > 1 ? j : 0], hurt = S.dmg?.eng[E.n > 1 ? j : 0] || 0, np = E.n > 1 ? 1 : E.pipes.length, K = [0.55, 1, 2.2][lvl], den = [0.7, 1, 1.9][lvl]; let r = 0, c = '#eee9de', a = 0, s = 1, life = 4.2;
+    if (e.run) { const cold = Math.max(0, 1 - e.oilT / 55); if (jet) { r = (6 + V / 5) * den; a = (0.04 + e.pf * 0.06) * K; c = '#8f8a86'; life = 1.3; s = 0.7; } else { r = Math.max(8 + 8 * e.pf, V / 1.4) / Math.sqrt(np) * den; a = (0.17 + 0.13 * e.pf + cold * 0.08 + (E.radial ? 0.03 : 0)) * K; s = (0.4 + e.pf * 0.12 + (E.radial ? 0.08 : 0)) * (0.7 + K * 0.3); life = (1.1 + e.pf * 0.5) * (0.6 + K * 0.4); } }
+    if (hurt > 0.3 && (e.run || S.t - (S.hitT ?? -99) < 40)) { r = Math.max(r, 12 + V / 1.6); a = 0.55 + 0.35 * hurt; c = hurt > 0.7 ? '#2b2826' : '#5d5752'; s = 1.2; life = 3.2; }
     if (!r) return; e['sm' + j] = (e['sm' + j] || 0) + r * dt; const n = Math.min(16, Math.floor(e['sm' + j])); e['sm' + j] -= Math.floor(e['sm' + j]); if (!n) return; const at = e0.set(p[0], p[1], p[2]).applyQuaternion(S.q).add(S.pos), wash = jet ? 26 * e.pf + 4 : 3 + e.pf * 9;
     for (let i = 0; i < n; i++) { const u = (i + R()) / n; e2.copy(vel).multiplyScalar(0.12).addScaledVector(back, wash * (V > 12 ? 0.35 : 1)); e2.x += (R() - 0.5) * 1.1; e2.y += (R() - 0.3) * 1.0; e2.z += (R() - 0.5) * 1.1; _p.copy(at).addScaledVector(vel, -u * dt); fx.put(_p, e2, { c, a: a * (0.75 + R() * 0.5), s0: 0.3 * s, s1: (2.5 + R() * 1.5) * s, life: life * (0.75 + R() * 0.5), drag: 1.5, age: u * dt }); }
   });
 }
 // 始動の「ばふん」
-export function puff(fx, S, i, k = 1) { const E = S.spec.eng; if (!E || E.jet) return; const back = e1.set(0, 0, 1).applyQuaternion(S.q); E.pipes.forEach((p, j) => { if (E.n > 1 && j !== i) return; e0.set(p[0], p[1], p[2]).applyQuaternion(S.q).add(S.pos); e2.copy(back).multiplyScalar(4 * k); fx.burst(e0, Math.round(16 * k), { c: E.radial ? '#dfe3ea' : '#e9e4da', a: 0.55, s0: 0.35, s1: 3.6 * k, life: 4.2, sp: 1.6, up: 1, v: e2, drag: 1.3, area: 0.3 }); }); }
+export function puff(fx, S, i, k = 1) { const E = S.spec.eng; if (!E || E.jet) return; const back = e1.set(0, 0, 1).applyQuaternion(S.q); E.pipes.forEach((p, j) => { if (E.n > 1 && j !== i) return; e0.set(p[0], p[1], p[2]).applyQuaternion(S.q).add(S.pos); e2.copy(back).multiplyScalar(4 * k); fx.burst(e0, Math.round(9 * k), { c: E.radial ? '#dfe3ea' : '#e9e4da', a: 0.4, s0: 0.3, s1: 2.6 * k, life: 2.8, sp: 1.6, up: 1, v: e2, drag: 1.3, area: 0.3 }); }); }
